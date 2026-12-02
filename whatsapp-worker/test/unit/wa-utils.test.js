@@ -34,6 +34,7 @@ test('fechamento: o que fazer em cada código do WhatsApp', () => {
   assert.equal(classifyClose(500), 'bad_session'); assert.equal(classifyClose(411), 'bad_session')
   assert.equal(classifyClose(440), 'replaced'); assert.equal(classifyClose(403), 'forbidden')
   assert.equal(classifyClose(515), 'restart')
+  assert.equal(classifyClose(405), 'outdated')   // versão do cliente recusada: renova a versão e tenta de novo
   for (const c of [408, 428, 503, null, 999]) assert.equal(classifyClose(c), 'reconnect')
 })
 test('motivo da queda em texto curto, sem dados pessoais', () => {
@@ -42,6 +43,7 @@ test('motivo da queda em texto curto, sem dados pessoais', () => {
   assert.match(describeClose(null, 'bad_session'), /sem código/)
   assert.equal(describeClose(440, 'replaced'), 'Sessão aberta em outro lugar')
   assert.match(describeClose(428, 'reconnect'), /428/)
+  assert.match(describeClose(405, 'outdated'), /405.*Conectar/)
 })
 test('palavras de saída iguais às do banco', () => {
   for (const w of ['SAIR', ' sair! ', 'Parar.', 'stop']) assert.ok(isOptOutWord(w), w)

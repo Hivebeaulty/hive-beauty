@@ -13,8 +13,9 @@ import {
 export class NonRetryableError extends Error {}
 
 export class CompanySession {
-  constructor({ companyId, db, provider, authFactory, logger, config, onStopped = () => {} }) {
+  constructor({ companyId, db, provider, authFactory, logger, config, onStopped = () => {}, versionResolver = null }) {
     this.companyId = companyId
+    this.versionResolver = versionResolver   // { get({ force }) } da versão do WhatsApp Web (wa-version.js)
     this.db = db
     this.provider = provider            // { createSocket, selfIdentity }
     this.authFactory = authFactory      // (companyId) => useDbAuthState(...)
@@ -27,6 +28,8 @@ export class CompanySession {
     this.attempt = 0
     this.qrCycles = 0
     this.badSessionCount = 0            // quedas 500/411 seguidas, sem conectar no meio
+    this.outdatedCount = 0              // quedas 405 (versão recusada) seguidas, sem conectar no meio
+    this.forceVersionRefresh = false    // depois de um 405, a próxima abertura consulta a versão de novo
     this.reconnectTimer = null
     this.lastSendAt = 0
     this.sendChain = Promise.resolve()
@@ -49,7 +52,17 @@ export class CompanySession {
       if (!this.auth.hadCreds) this.log.info('sem credencial: vai gerar QR')
     }
     await this.#safe(() => this.db.setState(this.companyId, 'connecting'), 'estado connecting')
+    // Versão atual do WhatsApp Web (nunca lança; se nada responder, usa a reserva). Ver wa-version.js.
+    let version
+    if (this.versionResolver) {
+      const r = await this.versionResolver.get({ force: this.forceVersionRefresh })
+      this.forceVersionRefresh = false
+      if (!this.isActive || gen !== this.generation) return
+      version = r.version
+      this.log.info({ waVersion: version.join('.'), source: r.source }, 'abrindo conexão')
+    }
     const sock = this.provider.createSocket({
+      version,
       auth: this.auth,
       logger: this.log.child({ lib: 'baileys' }, { level: 'warn' }),
       ignoreGroups: this.config.ignoreGroups !== false,
@@ -84,6 +97,7 @@ export class CompanySession {
       this.attempt = 0
       this.qrCycles = 0
       this.badSessionCount = 0
+      this.outdatedCount = 0
       const me = this.provider.selfIdentity(this.sock)
       this.log.info({ phone: maskPhone(me.phone) }, 'conectado')
       await this.#safe(() => this.db.setState(this.companyId, 'connected', { phone: me.phone, jid: me.jid }), 'estado connected')
@@ -110,6 +124,19 @@ export class CompanySession {
           this.log.warn({ code, tries: this.badSessionCount }, 'falha repetida: parando em erro (credenciais preservadas)')
           await this.#safe(() => this.db.setState(this.companyId, 'error', { error: describeClose(code, kind) }), 'estado error')
           await this.stop({ reason: 'bad_session' })
+        } else {
+          this.#scheduleReconnect(this.#delay())
+        }
+      } else if (kind === 'outdated') {
+        // 405: o WhatsApp recusou a versão do cliente, antes de mostrar o QR. Não adianta repetir igual:
+        // renova a versão e tenta de novo; se continuar recusando, para em "erro" (credenciais preservadas)
+        // em vez de insistir para sempre, e a tela passa a oferecer "Conectar de novo".
+        this.outdatedCount += 1
+        this.forceVersionRefresh = true
+        if (this.outdatedCount > (this.config.outdatedMaxRetries ?? 6)) {
+          this.log.warn({ code, tries: this.outdatedCount }, 'WhatsApp recusa a conexão: parando em erro (credenciais preservadas)')
+          await this.#safe(() => this.db.setState(this.companyId, 'error', { error: describeClose(code, kind) }), 'estado error')
+          await this.stop({ reason: 'outdated' })
         } else {
           this.#scheduleReconnect(this.#delay())
         }
