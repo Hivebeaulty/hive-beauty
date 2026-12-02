@@ -25,8 +25,9 @@ export const FakeHub = {
 
 let seq = 0
 export class FakeSocket {
-  constructor({ auth }) {
+  constructor({ auth, version }) {
     this.auth = auth
+    this.version = version
     this.ev = new EventEmitter()
     this.ev.setMaxListeners(50)
     this.user = undefined
@@ -84,8 +85,8 @@ export class FakeSocket {
   }
 }
 
-export function createSocket({ auth }) {
-  const sock = new FakeSocket({ auth })
+export function createSocket({ auth, version }) {
+  const sock = new FakeSocket({ auth, version })
   FakeHub.sockets.push(sock)
   if (process.env.FAKE_AUTO === '1') {
     setTimeout(() => {

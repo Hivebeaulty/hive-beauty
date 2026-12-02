@@ -7,6 +7,7 @@ import * as fake from '../../src/provider/fake.js'
 import { CompanySession } from '../../src/session.js'
 import { useDbAuthState } from '../../src/auth-state.js'
 import { MemoryDb, silentLogger, baseConfig, tick } from './helpers.js'
+import { WaVersionResolver } from '../../src/wa-version.js'
 
 const { FakeHub } = fake
 const A = '33333333-3333-3333-3333-333333333333'
@@ -97,4 +98,75 @@ test('worker sem a função de evento (banco antigo/teste): segue normalmente', 
   assert.equal(s.state, 'open')
   FakeHub.last().close(428); await tick(80)
   assert.equal(FakeHub.sockets.length, 2)
+})
+
+// ---- 405: o WhatsApp recusou a versão do cliente (antes de mostrar o QR) ----
+const V1 = [2, 3000, 1056491763]
+const V2 = [2, 3000, 1060000000]
+const makeWithVersion = (resolver, cfg = { ...config, outdatedMaxRetries: 3 }) => new CompanySession({
+  companyId: A, db, provider: fake, logger: silentLogger, config: cfg, versionResolver: resolver,
+  authFactory: (id) => useDbAuthState({ db, companyId: id, masterKey, baileys: fake.baileysUtils }),
+  onStopped: (id, reason) => { stopped = reason },
+})
+
+test('o socket abre com a versão do WhatsApp Web informada pelo resolvedor', async () => {
+  const calls = []
+  const s = makeWithVersion({ get: async (o) => { calls.push(o); return { version: V1, source: 'whatsapp-web' } } })
+  await s.start()
+  assert.deepEqual(FakeHub.last().version, V1)
+  assert.deepEqual(calls, [{ force: false }])
+})
+
+test('405: renova a versão, reabre com ela e, ao conectar, zera a contagem', async () => {
+  let current = V1; const calls = []
+  const s = makeWithVersion({ get: async (o) => { calls.push(o.force); return { version: current, source: 'x' } } })
+  await s.start()
+  assert.deepEqual(FakeHub.last().version, V1)
+  current = V2
+  FakeHub.last().close(405); await tick(80)
+  assert.equal(FakeHub.sockets.length, 2, 'tentou de novo')
+  assert.deepEqual(FakeHub.last().version, V2, 'com a versão renovada')
+  assert.deepEqual(calls, [false, true], 'a segunda abertura pediu renovação')
+  assert.ok(!db.states().includes('error'))
+  FakeHub.last().emitQr(); await tick(10)
+  FakeHub.last().scanAndOpen(); await tick(20)
+  assert.equal(s.state, 'open'); assert.equal(s.outdatedCount, 0)
+  assert.equal(stopped, null)
+})
+
+test('405 que não passa: para em "erro" com o motivo e SEM apagar credenciais (em vez de insistir para sempre)', async () => {
+  const s = makeWithVersion({ get: async () => ({ version: V1, source: 'x' }) })
+  await s.start()
+  FakeHub.last().scanAndOpen(); await tick(20)
+  for (let i = 0; i < 4; i++) { FakeHub.last().close(405); await tick(70) }   // limite = 3; a 4ª queda para
+  await tick(120)
+  assert.equal(stopped, 'outdated')
+  assert.equal(FakeHub.sockets.length, 4, '1 inicial + 3 tentativas')
+  const err = db.calls.find((c) => c.setState === 'error')
+  assert.ok(err, 'estado error gravado')
+  assert.match(err.error, /405/); assert.match(err.error, /Conectar/)
+  assert.ok(!db.states().includes('logged_out'))
+  assert.ok(db.auth.has(CREDS))
+})
+
+test('405 sem credencial (empresa nova ou depois de Desvincular): também para em erro, para o botão Conectar reabrir', async () => {
+  const s = makeWithVersion({ get: async () => ({ version: V1, source: 'x' }) })
+  await s.start()
+  for (let i = 0; i < 4; i++) { FakeHub.last().close(405); await tick(70) }
+  await tick(120)
+  assert.equal(stopped, 'outdated')
+  assert.ok(db.states().includes('error'))
+})
+
+test('sem resolvedor (testes antigos, provedor falso): abre sem versão, como antes', async () => {
+  const s = make(); await s.start()
+  assert.equal(FakeHub.last().version, undefined)
+})
+
+test('o resolvedor real nunca derruba a abertura quando nada responde (usa a reserva)', async () => {
+  const resolver = new WaVersionResolver({ sources: { waWeb: async () => { throw new Error('sem rede') }, baileys: async () => { throw new Error('sem rede') } } })
+  const s = makeWithVersion(resolver)
+  await s.start()
+  assert.equal(FakeHub.sockets.length, 1)
+  assert.deepEqual(FakeHub.last().version, [2, 3000, 1056491763])
 })

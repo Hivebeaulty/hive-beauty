@@ -6,6 +6,7 @@
 //    (nunca enviar sem estar ouvindo SAIR/PARAR/STOP).
 import { existsSync } from 'node:fs'
 import { hostname } from 'node:os'
+import { parseWaVersion } from './wa-version.js'
 
 export function loadEnvFile(path = '.env') {
   if (existsSync(path) && typeof process.loadEnvFile === 'function') process.loadEnvFile(path)
@@ -16,6 +17,13 @@ const int = (env, name, def, min, max) => {
   const n = raw === undefined || raw === '' ? def : Number(raw)
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} inválido: use um inteiro entre ${min} e ${max}.`)
   return n
+}
+
+function waVersionFromEnv(env) {
+  if (!env.WA_VERSION) return null
+  const v = parseWaVersion(env.WA_VERSION)
+  if (!v) throw new Error('WA_VERSION inválido: use o formato 2.3000.1056491763 (ou deixe vazio).')
+  return v
 }
 
 export function readConfig(env = process.env) {
@@ -58,6 +66,10 @@ export function readConfig(env = process.env) {
     // Quedas 500/411 seguidas (sem conectar no meio) toleradas antes de parar em "erro". As credenciais
     // NUNCA são apagadas por esses códigos; só o 401 (aparelho removido) apaga.
     badSessionMaxRetries: int(env, 'BAD_SESSION_MAX_RETRIES', 10, 1, 50),
+    // Quedas 405 (o WhatsApp recusou a versão) seguidas, com a versão renovada a cada uma, antes de parar em "erro".
+    outdatedMaxRetries: int(env, 'OUTDATED_MAX_RETRIES', 6, 1, 50),
+    // Opcional: fixa a versão do WhatsApp Web (ex.: 2.3000.1056491763). Vazio = o worker consulta a versão atual.
+    waVersion: waVersionFromEnv(env),
     sendIntervalMs: int(env, 'SEND_INTERVAL_MS', 3000, 0, 60000),
     // Receber e enviar andam juntos. Ligar só com autorização (roteiro de implantação W5).
     messagingEnabled: env.WA_MESSAGING_ENABLED === 'true',

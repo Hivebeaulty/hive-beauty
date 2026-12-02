@@ -81,6 +81,7 @@ export function classifyClose(statusCode) {
     case 500: return 'bad_session'         // erro do servidor/sessão (também falha passageira no login): NÃO apaga credenciais
     case 411: return 'bad_session'         // incompatibilidade de multi-dispositivo: idem; tenta de novo e, se persistir, para em erro
     case 440: return 'replaced'            // a mesma sessão foi aberta em outro lugar
+    case 405: return 'outdated'            // o WhatsApp recusou a versão do cliente (o worker renova a versão e tenta de novo)
     case 403: return 'forbidden'           // acesso negado pelo WhatsApp (possível bloqueio)
     case 515: return 'restart'             // o próprio WhatsApp pede reinício (ex.: após o QR)
     default: return 'reconnect'            // 408, 428, 503, rede, desconhecido
@@ -98,6 +99,7 @@ export function describeClose(statusCode, kind) {
   switch (kind) {
     case 'logged_out': return `O WhatsApp desconectou este aparelho (código ${c}). Conecte de novo com o QR.`
     case 'bad_session': return `Falha repetida de conexão com o WhatsApp (código ${c}). Toque em Conectar para tentar de novo.`
+    case 'outdated': return `O WhatsApp recusou a conexão (código ${c}). Toque em Conectar para tentar de novo. Se continuar, avise o suporte da Sócia.`
     case 'replaced': return 'Sessão aberta em outro lugar'
     case 'forbidden': return 'Acesso negado pelo WhatsApp'
     default: return `Conexão fechada (código ${c})`

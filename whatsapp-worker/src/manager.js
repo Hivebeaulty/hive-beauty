@@ -158,6 +158,6 @@ export class SessionManager {
   }
 }
 
-export function makeSessionFactory({ db, provider, authFactory, logger, config }) {
-  return (companyId, onStopped) => new CompanySession({ companyId, db, provider, authFactory, logger, config, onStopped })
+export function makeSessionFactory({ db, provider, authFactory, logger, config, versionResolver = null }) {
+  return (companyId, onStopped) => new CompanySession({ companyId, db, provider, authFactory, logger, config, onStopped, versionResolver })
 }

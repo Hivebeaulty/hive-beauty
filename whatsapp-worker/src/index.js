@@ -5,8 +5,9 @@ import { loadMasterKey } from './crypto.js'
 import { createPool, WorkerDb } from './db.js'
 import { useDbAuthState } from './auth-state.js'
 import { SessionManager, makeSessionFactory } from './manager.js'
+import { WaVersionResolver } from './wa-version.js'
 
-const VERSION = '0.4.1'
+const VERSION = '0.4.2'
 
 async function main() {
   guardConsole()   // antes de carregar o Baileys: chaves da libsignal nunca vão para o log
@@ -21,9 +22,11 @@ async function main() {
   const pool = createPool(config)
   const db = new WorkerDb(pool, config.workerId)
   const authFactory = (companyId) => useDbAuthState({ db, companyId, masterKey, keyVersion: config.keyVersion, baileys: provider.baileysUtils })
+  // Versão atual do WhatsApp Web, consultada ao conectar (o provedor falso dos testes não tem fontes e usa a reserva).
+  const versionResolver = new WaVersionResolver({ sources: provider.versionSources ?? {}, override: config.waVersion, log })
   const manager = new SessionManager({
     db, config, logger: log, version: VERSION,
-    createSession: makeSessionFactory({ db, provider, authFactory, logger: log, config }),
+    createSession: makeSessionFactory({ db, provider, authFactory, logger: log, config, versionResolver }),
   })
 
   let closing = false

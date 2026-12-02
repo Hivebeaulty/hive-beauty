@@ -1,10 +1,13 @@
 // Provedor real: Baileys (WhatsApp Web, multi-dispositivo).
 import makeWASocket, {
-  Browsers, BufferJSON, initAuthCreds, jidDecode, jidNormalizedUser, makeCacheableSignalKeyStore, proto,
+  Browsers, BufferJSON, fetchLatestBaileysVersion, fetchLatestWaWebVersion, initAuthCreds, jidDecode, jidNormalizedUser, makeCacheableSignalKeyStore, proto,
 } from 'baileys'
 import { isIgnorableJid } from '../wa-utils.js'
 
 export const baileysUtils = { initAuthCreds, BufferJSON, proto }
+
+// Onde o worker descobre a versão ATUAL do WhatsApp Web (ver wa-version.js).
+export const versionSources = { waWeb: fetchLatestWaWebVersion, baileys: fetchLatestBaileysVersion }
 
 // Nunca pedir ao celular principal uma cópia de mensagem que o worker não conseguiu ler
 // ("placeholder resend", um pedido de dados ao celular). Cada pedido desses faz o
@@ -21,8 +24,9 @@ export const NO_PHONE_RESEND = Object.freeze({
 // (isIgnorableJid). Com o filtro aqui, o Baileys nem tenta decifrá-las: sem falha de
 // decifração, sem pedido de nova tentativa e sem chaves de grupo guardadas à toa.
 // Desligável por WA_IGNORE_GROUPS=false.
-export function socketOptions({ auth, logger, ignoreGroups = true }) {
+export function socketOptions({ auth, logger, ignoreGroups = true, version }) {
   return {
+    ...(version ? { version } : {}),         // sem versão informada, vale a embutida no Baileys
     auth: { creds: auth.state.creds, keys: makeCacheableSignalKeyStore(auth.state.keys, logger) },
     logger,
     browser: Browsers.ubuntu('Áurea'),       // não mudar: é o nome do aparelho conectado no celular
@@ -38,8 +42,8 @@ export function socketOptions({ auth, logger, ignoreGroups = true }) {
   }
 }
 
-export function createSocket({ auth, logger, ignoreGroups = true }) {
-  return makeWASocket(socketOptions({ auth, logger, ignoreGroups }))
+export function createSocket({ auth, logger, ignoreGroups = true, version }) {
+  return makeWASocket(socketOptions({ auth, logger, ignoreGroups, version }))
 }
 
 export function selfIdentity(sock) {
