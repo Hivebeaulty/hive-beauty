@@ -76,13 +76,13 @@ test('gravações em ordem: a última versão das credenciais é a que fica', as
   assert.equal(b.state.creds.nextPreKeyId, 19)
 })
 
-test('falha do banco ao gravar não trava as gravações seguintes', async () => {
+test('falha temporária do banco: a gravação é repetida e nada se perde', async () => {
   const db = new MemoryDb(); const masterKey = randomBytes(32)
-  const a = await useDbAuthState({ db, companyId: A, masterKey, baileys })
-  db.fail = 1
-  await assert.rejects(() => a.saveCreds())
+  const a = await useDbAuthState({ db, companyId: A, masterKey, baileys, retry: { baseMs: 5, maxMs: 10 } })
+  db.fail = 2
   a.state.creds.nextPreKeyId = 99
-  await a.saveCreds()
+  await a.saveCreds()                       // 2 falhas, 3ª tentativa grava
+  assert.deepEqual(a.stats(), { pending: 0, failed: null })
   const b = await useDbAuthState({ db, companyId: A, masterKey, baileys })
   assert.equal(b.state.creds.nextPreKeyId, 99)
 })

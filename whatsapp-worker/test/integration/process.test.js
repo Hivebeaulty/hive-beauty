@@ -55,7 +55,7 @@ after(async () => {
 const status = () => q1('select status from whatsapp_private.sessions where company_id = $1', [company])
 // conectado POR ESTE processo: status connected, posse dele e conexão registrada depois do início
 const connectedSince = async (t) => (await q1(
-  `select status = 'connected' and lease_owner = 'discloud-aurea-wa-1' and connected_at >= $2 from whatsapp_private.sessions where company_id = $1`,
+  `select status = 'connected' and lease_owner like 'discloud-aurea-wa-1~%' and connected_at >= $2 from whatsapp_private.sessions where company_id = $1`,
   [company, new Date(t)])) === true
 
 test('P1 primeira execução: QR → conectado; credenciais gravadas cifradas', { timeout: 30000 }, async () => {
@@ -71,12 +71,12 @@ test('P2 kill -9 (queda brusca) e reinício: reconecta SEM QR e assume a posse n
   assert.ok(await until(() => connectedSince(t1)), w1.out)
   w1.kill('SIGKILL'); const e1 = await w1.exited
   assert.equal(e1.signal, 'SIGKILL')
-  assert.equal(await q1('select lease_owner from whatsapp_private.sessions where company_id = $1', [company]), 'discloud-aurea-wa-1', 'posse fica com o morto até vencer')
+  assert.match(await q1('select lease_owner from whatsapp_private.sessions where company_id = $1', [company]), /^discloud-aurea-wa-1~/, 'posse fica com o morto até a execução nova (mesmo grupo) assumir')
   await admin.query(`update whatsapp_private.sessions set status = 'connecting' where company_id = $1`, [company])
   const t0 = Date.now()
   const w2 = startWorker()
   assert.ok(await until(() => connectedSince(t0)), 'não reconectou:\n' + w2.out)
-  assert.ok(Date.now() - t0 < 5000, 'demorou: deveria assumir a própria posse sem esperar o prazo')
+  assert.ok(Date.now() - t0 < 5000, 'demorou: a execução nova do mesmo grupo deve assumir a posse sem esperar o prazo (migration 0057)')
   assert.doesNotMatch(w2.out, /sem credencial: vai gerar QR/, 'pediu QR de novo')
   w2.kill('SIGTERM'); await w2.exited
 })

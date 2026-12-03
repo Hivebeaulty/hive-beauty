@@ -3,19 +3,23 @@
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
 
-export function createPool(config) {
+export function createPool(config, { max = config.dbPoolMax, name = 'aurea-wa-worker' } = {}) {
   const ssl = config.dbSsl === 'verify'
     ? { ca: readFileSync(config.dbSslCaFile, 'utf8'), rejectUnauthorized: true }
     : false
   const pool = new pg.Pool({
     connectionString: config.databaseUrl,
     ssl,
-    max: config.dbPoolMax,
+    max,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
     keepAlive: true,
-    application_name: 'aurea-wa-worker',
-    statement_timeout: 30000,
+    keepAliveInitialDelayMillis: 10000,
+    application_name: name,
+    // Timeout NO CLIENTE (query_timeout): uma conexão morta sem resposta pendurava a consulta e,
+    // com ela, o laço do manager. O statement_timeout só protege do lado do servidor.
+    query_timeout: config.dbQueryTimeoutMs ?? 15000,
+    statement_timeout: Math.max(1000, (config.dbQueryTimeoutMs ?? 15000) - 3000),
   })
   // erro em conexão ociosa (ex.: banco reiniciou) não pode derrubar o processo
   pool.on('error', () => {})
@@ -23,13 +27,20 @@ export function createPool(config) {
 }
 
 export class WorkerDb {
-  constructor(pool, workerId) {
+  // leasePool: pool PRÓPRIO das operações de posse (heartbeat/adquirir/renovar/liberar), para que o
+  // tráfego de credenciais do Baileys nunca as deixe esperando por conexão.
+  constructor(pool, workerId, leasePool = pool) {
     this.pool = pool
+    this.leasePool = leasePool
     this.workerId = workerId
   }
 
   async #one(sql, params) {
     const r = await this.pool.query(sql, params)
+    return r.rows[0] ? Object.values(r.rows[0])[0] : undefined
+  }
+  async #oneLease(sql, params) {
+    const r = await this.leasePool.query(sql, params)
     return r.rows[0] ? Object.values(r.rows[0])[0] : undefined
   }
 
@@ -38,13 +49,13 @@ export class WorkerDb {
     return this.pool.query('select whatsapp_private.worker_started($1, $2)', [this.workerId, version])
   }
   heartbeat(version) {
-    return this.pool.query('select whatsapp_private.worker_heartbeat($1, $2)', [this.workerId, version])
+    return this.leasePool.query('select whatsapp_private.worker_heartbeat($1, $2)', [this.workerId, version])
   }
   acquireLease(companyId, ttlSec) {
-    return this.#one('select whatsapp_private.acquire_lease($1, $2, $3)', [companyId, this.workerId, ttlSec])
+    return this.#oneLease('select whatsapp_private.acquire_lease($1, $2, $3)', [companyId, this.workerId, ttlSec])
   }
   releaseLease(companyId) {
-    return this.pool.query('select whatsapp_private.release_lease($1, $2)', [companyId, this.workerId])
+    return this.leasePool.query('select whatsapp_private.release_lease($1, $2)', [companyId, this.workerId])
   }
   async sessionsToRun() {
     return (await this.pool.query('select * from whatsapp_private.sessions_to_run()')).rows
