@@ -4,6 +4,7 @@
 // credencial) → aberto → [queda → reconecta com espera crescente] → stop().
 // Tudo o que muda de estado vai para o banco pelas funções do worker.
 import { nextDelayMs } from './backoff.js'
+import { ALWAYS_VALID, isLeaseError } from './lease.js'
 import { maskPhone } from './logger.js'
 import {
   classifyClose, closeStatusCode, describeClose, extractText, isIgnorableJid, mapStatus, messageIdFor, normalizePnJid,
@@ -13,7 +14,13 @@ import {
 export class NonRetryableError extends Error {}
 
 export class CompanySession {
-  constructor({ companyId, db, provider, authFactory, logger, config, onStopped = () => {}, versionResolver = null }) {
+  constructor({ companyId, db, provider, authFactory, logger, config, onStopped = () => {}, versionResolver = null, guard = ALWAYS_VALID }) {
+    this.guard = guard                  // prova local de posse (lease.js): sem ela nada é gravado nem enviado
+    this.fenced = false                 // posse perdida/não comprovada: sessão encerrada de forma definitiva
+    this.fenceReason = null
+    this.operational = false            // socket aberto + posse + credenciais + persistência confirmadas
+    this.persistRestarts = 0
+    this.dropAuthOnReconnect = false
     this.companyId = companyId
     this.versionResolver = versionResolver   // { get({ force }) } da versão do WhatsApp Web (wa-version.js)
     this.db = db
@@ -36,7 +43,19 @@ export class CompanySession {
     this.generation = 0                 // ignora eventos de sockets antigos
   }
 
-  get isOpen() { return this.state === 'open' }
+  // Socket aberto NÃO é sessão saudável. Só é "operacional" com socket aberto, posse válida,
+  // credenciais carregadas e uma gravação de teste confirmada pelo banco (ver #becomeOperational).
+  get isSocketOpen() { return this.state === 'open' }
+  get isOpen() { return this.state === 'open' && this.operational && !this.fenced && this.guard.valid }
+  get health() {
+    return {
+      socketOpen: this.state === 'open',
+      leaseValid: !this.fenced && this.guard.valid,
+      credsLoaded: Boolean(this.auth),
+      persistenceOk: this.auth ? this.auth.stats?.().failed == null && (this.auth.stats?.().pending ?? 0) === 0 : false,
+      operational: this.isOpen,
+    }
+  }
   get isActive() { return this.state !== 'stopping' && this.state !== 'stopped' }
 
   async start() {
@@ -47,10 +66,19 @@ export class CompanySession {
     // (em memória e com a mesma fila de gravação), em vez de reler o banco enquanto o socket
     // anterior ainda pode estar gravando chaves. Só a primeira abertura lê do banco.
     if (!this.auth) {
-      this.auth = await this.authFactory(this.companyId)
+      try {
+        this.auth = await this.authFactory(this.companyId, { guard: this.guard, onPersistenceFailure: (e) => this.#onPersistenceFailure(e) })
+      } catch (e) {
+        if (isLeaseError(e)) { this.fence('lease_lost'); return }
+        // banco indisponível ao carregar as credenciais: tenta de novo (antes a sessão ficava parada, sem socket)
+        this.log.error({ err: e.message, code: e.code }, 'falha ao carregar credenciais: nova tentativa')
+        this.#scheduleReconnect(this.#delay())
+        return
+      }
       if (!this.isActive || gen !== this.generation) return
       if (!this.auth.hadCreds) this.log.info('sem credencial: vai gerar QR')
     }
+    if (this.fenced) return
     await this.#safe(() => this.db.setState(this.companyId, 'connecting'), 'estado connecting')
     // Versão atual do WhatsApp Web (nunca lança; se nada responder, usa a reserva). Ver wa-version.js.
     let version
@@ -66,16 +94,17 @@ export class CompanySession {
       auth: this.auth,
       logger: this.log.child({ lib: 'baileys' }, { level: 'warn' }),
       ignoreGroups: this.config.ignoreGroups !== false,
+      ignoreStatus: this.config.ignoreStatus === true,
     })
     this.sock = sock
     sock.ev.on('creds.update', () => {
       if (gen !== this.generation) return
-      this.auth.saveCreds().catch((e) => this.log.error({ err: e.message }, 'falha ao gravar credenciais'))
+      this.auth.saveCreds().catch((e) => this.#persistError(e))
     })
-    sock.ev.on('connection.update', (u) => { if (gen === this.generation) this.#onConnection(u).catch((e) => this.log.error({ err: e.message }, 'erro em connection.update')) })
+    sock.ev.on('connection.update', (u) => { if (gen === this.generation) this.#onConnection(u).catch(this.#handlerError('connection.update')) })
     if (this.config.messagingEnabled) {   // W4/W5: receber e enviar andam JUNTOS (sem ouvir SAIR, não envia)
-      sock.ev.on('messages.upsert', (u) => { if (gen === this.generation) this.#onMessages(u).catch((e) => this.log.error({ err: e.message }, 'erro em messages.upsert')) })
-      sock.ev.on('messages.update', (u) => { if (gen === this.generation) this.#onReceipts(u).catch((e) => this.log.error({ err: e.message }, 'erro em messages.update')) })
+      sock.ev.on('messages.upsert', (u) => { if (gen === this.generation) this.#onMessages(u).catch(this.#handlerError('messages.upsert')) })
+      sock.ev.on('messages.update', (u) => { if (gen === this.generation) this.#onReceipts(u).catch(this.#handlerError('messages.update')) })
     }
   }
 
@@ -94,14 +123,14 @@ export class CompanySession {
     }
     if (connection === 'open') {
       this.state = 'open'
+      this.operational = false
       this.attempt = 0
       this.qrCycles = 0
       this.badSessionCount = 0
       this.outdatedCount = 0
-      const me = this.provider.selfIdentity(this.sock)
-      this.log.info({ phone: maskPhone(me.phone) }, 'conectado')
-      await this.#safe(() => this.db.setState(this.companyId, 'connected', { phone: me.phone, jid: me.jid }), 'estado connected')
-      await this.#record('open')
+      const gen = this.generation
+      this.log.info('socket aberto: confirmando posse e persistência antes de declarar conectado')
+      await this.#becomeOperational(gen)
       return
     }
     if (connection === 'close') {
@@ -109,6 +138,7 @@ export class CompanySession {
       const kind = classifyClose(code)
       this.log.warn({ code, kind }, 'conexão fechada')
       this.state = 'connecting'
+      this.operational = false
       await this.#record('close', code, kind)
       if (kind === 'logged_out') {
         // o WhatsApp/celular removeu este aparelho (401): o banco apaga credenciais e QR; precisa novo QR.
@@ -150,6 +180,83 @@ export class CompanySession {
     }
   }
 
+  // "Conectado" só depois de provar, nesta ordem: posse válida → gravação de teste das credenciais
+  // confirmada pelo banco → estado "connected" gravado. Antes, o log dizia "conectado" e o erro do
+  // setState era engolido, mesmo com a persistência falhando (AUW10).
+  async #becomeOperational(gen) {
+    const max = this.config.persistAttempts ?? 6
+    let lastErr = null
+    for (let i = 0; i < max; i++) {
+      if (gen !== this.generation || !this.isActive || this.fenced) return
+      try {
+        this.guard.assertValid()
+        await this.auth?.verifyPersistence?.()
+        const me = this.provider.selfIdentity(this.sock)
+        await this.db.setState(this.companyId, 'connected', { phone: me.phone, jid: me.jid })
+        if (gen !== this.generation || !this.isActive || this.fenced) return
+        this.operational = true
+        this.persistRestarts = 0
+        this.log.info({ phone: maskPhone(me.phone) }, 'conectado (operacional: posse, credenciais e persistência confirmadas)')
+        await this.#record('open')
+        return
+      } catch (e) {
+        if (isLeaseError(e)) { this.fence('lease_lost'); return }
+        lastErr = e
+        this.log.warn({ err: e.message, code: e.code, try: i + 1, of: max }, 'socket aberto, mas a sessão ainda NÃO é operacional')
+        await new Promise((r) => setTimeout(r, Math.min((this.config.persistBaseMs ?? 250) * 2 ** i, 4000)))
+      }
+    }
+    this.#onPersistenceFailure(lastErr)
+  }
+
+  // Cerca definitiva: a posse não pode ser comprovada. Fecha o socket NA HORA (síncrono), proíbe
+  // qualquer gravação (o guard recusa antes de ir ao banco) e impede reconexão. Só uma posse nova,
+  // adquirida de forma legítima pelo manager, cria outra sessão (outro guard, outro socket).
+  fence(reason = 'lease_lost') {
+    if (this.fenced) return
+    this.fenced = true
+    this.fenceReason = reason
+    this.operational = false
+    this.guard.fence?.(reason)
+    if (this.state !== 'stopped') this.state = 'stopping'
+    this.generation++
+    clearTimeout(this.reconnectTimer)
+    const s = this.sock
+    this.sock = null
+    try { Promise.resolve(s?.end?.(undefined)).catch(() => {}) } catch { /* já fechado */ }
+    this.log.error({ reason }, 'posse não comprovada: sessão cercada (socket fechado, gravações bloqueadas)')
+  }
+
+  #handlerError(what) {
+    return (e) => {
+      if (isLeaseError(e)) return this.fence('lease_lost')
+      this.log.error({ err: e.message, code: e.code }, `erro em ${what}`)
+    }
+  }
+
+  #persistError(e) {
+    if (isLeaseError(e)) return this.fence('lease_lost')
+    this.log.error({ err: e.message, code: e.code }, 'falha ao gravar credenciais')   // a camada de auth já avisou via onPersistenceFailure
+  }
+
+  // A persistência das credenciais esgotou as tentativas: NÃO é só um aviso. O estado em memória
+  // passou a divergir do banco, então a sessão deixa de ser operacional, o socket fecha e a próxima
+  // abertura recarrega do banco. As credenciais salvas nunca são apagadas.
+  #onPersistenceFailure(err) {
+    if (this.fenced || !this.isActive || this.dropAuthOnReconnect) return
+    this.operational = false
+    const stats = this.auth?.stats?.() ?? {}
+    this.log.error({ err: err?.message, pending: stats.pending }, 'persistência das credenciais falhou: sessão fora de operação')
+    this.persistRestarts++
+    if (this.persistRestarts > (this.config.persistMaxRestarts ?? 5)) {
+      this.#safe(() => this.db.setState(this.companyId, 'error', { error: 'Falha ao gravar as credenciais no banco' }), 'estado error')
+        .finally(() => this.stop({ reason: 'persistence_failed' }))
+      return
+    }
+    this.dropAuthOnReconnect = true
+    this.#scheduleReconnect(this.#delay())
+  }
+
   // Histórico de aberturas e quedas (com o código) no banco, para diagnóstico. Nunca derruba a sessão.
   #record(event, code = null, kind = null) {
     return this.#safe(() => this.db.recordConnectionEvent?.(this.companyId, event, code, kind, this.attempt), 'registrar evento de conexão')
@@ -163,7 +270,13 @@ export class CompanySession {
       this.reconnectTimer = null
       this.generation++   // eventos do socket antigo (inclusive o "close" do end) passam a ser ignorados
       // antes do socket novo: espera terminarem as gravações de chaves do socket antigo
-      this.#closeSocket().then(() => this.#settleAuth()).then(() => this.start()).catch((e) => {
+      this.#closeSocket().then(() => this.#settleAuth()).then(() => {
+        if (this.dropAuthOnReconnect) {
+          this.dropAuthOnReconnect = false
+          this.log.error({ lostPending: this.auth?.stats?.().pending ?? 0 }, 'recarregando credenciais do banco (atualizações não gravadas foram perdidas)')
+          this.auth = null
+        }
+      }).then(() => this.start()).catch((e) => {
         this.log.error({ err: e.message }, 'falha ao reconectar')
         this.#scheduleReconnect(this.#delay())
       })
@@ -184,6 +297,7 @@ export class CompanySession {
 
   async #onMessages({ messages = [], type }) {
     if (type !== 'notify') return   // ignora histórico/sincronização
+    if (!this.guard.valid || this.fenced) return this.fence('lease_unconfirmed')
     for (const msg of messages) {
       const key = msg?.key
       if (!key?.id || key.fromMe || !msg.message) continue
@@ -209,6 +323,7 @@ export class CompanySession {
   }
 
   async #onReceipts(updates = []) {
+    if (!this.guard.valid || this.fenced) return this.fence('lease_unconfirmed')
     for (const { key, update } of updates) {
       if (!key?.fromMe || update?.status == null) continue
       const s = mapStatus(update.status)
@@ -255,6 +370,12 @@ export class CompanySession {
     this.generation++
     clearTimeout(this.reconnectTimer)
     await this.#closeSocket()
+    if (this.fenced) {   // sem posse: não há o que esperar, gravar nem liberar
+      this.state = 'stopped'
+      this.log.info({ reason, fence: this.fenceReason }, 'sessão encerrada (cercada)')
+      this.onStopped(this.companyId, reason)
+      return
+    }
     // Encerramento seguro: a biblioteca pode concluir gravações de chaves logo
     // depois de a conexão fechar. Esperamos ela silenciar (com limite) ANTES de
     // devolver a posse; senão essas gravações seriam recusadas e perdidas.
@@ -276,6 +397,9 @@ export class CompanySession {
   }
 
   async #safe(fn, what) {
-    try { return await fn() } catch (e) { this.log.error({ err: e.message, code: e.code }, `falha no banco: ${what}`) }
+    try { return await fn() } catch (e) {
+      this.log.error({ err: e.message, code: e.code }, `falha no banco: ${what}`)
+      if (isLeaseError(e)) this.fence('lease_lost')   // AUW10 nunca é só um aviso
+    }
   }
 }

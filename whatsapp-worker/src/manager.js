@@ -1,47 +1,111 @@
-// Gerente das sessões deste worker. A cada volta (tick):
-//   1. batimento do worker;
-//   2. renova a posse das sessões que já roda (perdeu a posse → para na hora);
-//   3. assume sessões que precisam rodar e estão livres;
-//   4. processa a fila (conectar, desconectar, enviar).
-// Falha de banco numa volta não derruba o processo: registra e tenta na próxima.
-// Se não conseguir renovar a posse por quase todo o prazo, para a sessão por
-// segurança (outro worker pode assumir; nunca dois conectados ao mesmo número).
+// Gerente das sessões deste worker. Três laços INDEPENDENTES:
+//   1. guardião da posse (a cada leaseRenewMs): batimento do worker e renovação da posse de TODAS as
+//      sessões, em paralelo e cada uma com timeout. É o único que confirma a posse (guard.confirm);
+//   2. vigia (a cada leaseWatchdogMs): se a posse de uma sessão não foi confirmada dentro de
+//      TTL x leaseSafety, cerca a sessão NA HORA (socket fechado, gravações bloqueadas);
+//   3. volta (tick): assume sessões livres e processa a fila (conectar, desconectar, enviar).
+//      Tem timeout: uma volta travada não trava mais o laço (foi o que deixou as posses expirarem
+//      em 02/12/2026 com o socket ainda gravando).
+// Regras: um único dono por empresa (aquisição atômica no banco); sem posse comprovada não há
+// socket nem gravação; uma empresa cercada só volta a rodar depois de readquirir a posse de forma
+// legítima e com o socket antigo totalmente encerrado.
+import { LeaseGuard, withTimeout } from './lease.js'
 import { CompanySession, NonRetryableError } from './session.js'
 import { redactDigits } from './logger.js'
 
 const RUNNABLE = new Set(['connect_requested', 'qr_pending', 'connecting', 'connected'])
 
 export class SessionManager {
-  constructor({ db, config, logger, createSession, version = '0.1.0', now = () => Date.now() }) {
+  constructor({ db, config, logger, createSession, version = '0.1.0', clock }) {
     this.db = db
     this.config = config
     this.log = logger
-    this.createSession = createSession     // (companyId, onStopped) => CompanySession
+    this.createSession = createSession     // (companyId, onStopped, guard) => CompanySession
     this.version = version
-    this.now = now
-    this.sessions = new Map()              // companyId -> { session, lastRenewOk }
-    this.timer = null
+    this.clock = clock                     // relógio monotônico (injetável nos testes)
+    this.sessions = new Map()              // companyId -> { session, guard, stopping }
     this.running = false
+    this.timers = { loop: null, lease: null, watchdog: null }
     this.ticking = null
+    this.renewing = null
     this.consecutiveDbErrors = 0
+    this.leaseRenewErrors = 0
   }
+
+  get #leaseOpMs() { return this.config.leaseOpTimeoutMs ?? 8000 }
 
   start() {
     this.running = true
     const loop = async () => {
       if (!this.running) return
-      this.ticking = this.tick().catch((e) => this.log.error({ err: e.message }, 'falha na volta'))
+      const t = this.tick()
+      this.ticking = withTimeout(t, this.config.tickTimeoutMs ?? 30000, 'volta do manager')
+        .catch((e) => this.log.error({ err: e.message }, 'falha na volta'))
       await this.ticking
       this.ticking = null
-      if (this.running) { this.timer = setTimeout(loop, this.config.tickMs); this.timer.unref?.() }
+      if (this.running) { this.timers.loop = setTimeout(loop, this.config.tickMs); this.timers.loop.unref?.() }
     }
+    const keeper = async () => {
+      if (!this.running) return
+      this.renewing = this.renewLeases().catch((e) => this.log.error({ err: e.message }, 'falha no guardião da posse'))
+      await this.renewing
+      this.renewing = null
+      if (this.running) { this.timers.lease = setTimeout(keeper, this.config.leaseRenewMs ?? 10000); this.timers.lease.unref?.() }
+    }
+    this.timers.watchdog = setInterval(() => this.watchdog(), this.config.leaseWatchdogMs ?? 1000)
+    this.timers.watchdog.unref?.()
+    keeper()
     loop()
+  }
+
+  // Heartbeat + renovação da posse de todas as sessões, em paralelo e com timeout individual.
+  async renewLeases() {
+    await withTimeout(this.db.heartbeat(this.version), this.#leaseOpMs, 'batimento').catch((e) => {
+      this.log.warn({ err: e.message, code: e.code }, 'batimento falhou')
+    })
+    const entries = [...this.sessions.entries()].filter(([, e]) => !e.stopping)
+    await Promise.allSettled(entries.map(async ([companyId, entry]) => {
+      const startedAt = entry.guard.clock()          // o prazo conta do INÍCIO do pedido (conservador)
+      let ok
+      try {
+        ok = await withTimeout(this.db.acquireLease(companyId, this.config.leaseTtlSec), this.#leaseOpMs, 'renovar posse')
+      } catch (e) {
+        this.leaseRenewErrors++
+        this.log.warn({ company: companyId, err: e.message, code: e.code, sinceConfirmMs: Math.round(entry.guard.msSinceConfirm) }, 'renovação da posse falhou (o vigia cercará a sessão se passar do prazo)')
+        return
+      }
+      if (ok) { entry.guard.confirm(startedAt); this.leaseRenewErrors = 0 }
+      else this.fence(companyId, 'lease_lost')       // outro dono: para na hora
+    }))
+  }
+
+  watchdog() {
+    for (const [companyId, entry] of this.sessions) {
+      if (entry.stopping) continue
+      if (!entry.guard.valid) this.fence(companyId, entry.guard.fenced ? (entry.guard.reason ?? 'lease_lost') : 'lease_unconfirmed')
+    }
+  }
+
+  // Interrompe imediatamente tudo o que é desta empresa. A entrada PERMANECE no mapa até o socket
+  // antigo estar encerrado, para ninguém abrir um segundo socket por cima dele.
+  fence(companyId, reason) {
+    const entry = this.sessions.get(companyId)
+    if (!entry || entry.stopping) return
+    this.log.warn({ company: companyId, reason }, 'posse não comprovada: cercando a sessão')
+    entry.guard.fence(reason)
+    entry.session?.fence?.(reason)
+    entry.stopping = (async () => {
+      try {
+        if (entry.session) {
+          await withTimeout(entry.session.stop({ reason, release: false }), this.config.shutdownTimeoutMs ?? 10000, 'encerrar sessão cercada')
+        }
+      } catch (e) { this.log.warn({ company: companyId, err: e.message }, 'encerramento da sessão cercada não concluiu') }
+      if (this.sessions.get(companyId) === entry) this.sessions.delete(companyId)
+    })()
   }
 
   async tick() {
     try {
-      await this.db.heartbeat(this.version)
-      await this.#renewLeases()
       await this.#adoptSessions()
       await this.#processOutbox()
       if (this.consecutiveDbErrors > 0) this.log.info({ after: this.consecutiveDbErrors }, 'banco voltou')
@@ -49,64 +113,56 @@ export class SessionManager {
     } catch (e) {
       this.consecutiveDbErrors += 1
       this.log.error({ err: e.message, code: e.code, n: this.consecutiveDbErrors }, 'banco indisponível nesta volta')
-      this.#enforceLeaseSafety()
     }
   }
 
-  async #renewLeases() {
-    for (const [companyId, entry] of this.sessions) {
-      let ok = false
-      try { ok = await this.db.acquireLease(companyId, this.config.leaseTtlSec) } catch (e) { this.#enforceLeaseSafety(); throw e }
-      if (ok) entry.lastRenewOk = this.now()
-      else {
-        this.log.warn({ company: companyId }, 'posse perdida para outro worker: parando a sessão')
-        this.sessions.delete(companyId)
-        await entry.session.stop({ reason: 'lease_lost', release: false })
-      }
-    }
-  }
-
-  #enforceLeaseSafety() {
-    const limit = this.config.leaseTtlSec * 1000 * 0.8
-    for (const [companyId, entry] of this.sessions) {
-      if (this.now() - entry.lastRenewOk > limit) {
-        this.log.warn({ company: companyId }, 'sem renovar a posse há muito tempo: parando a sessão por segurança')
-        this.sessions.delete(companyId)
-        entry.session.stop({ reason: 'lease_unconfirmed', release: false }).catch(() => {})
-      }
-    }
+  #newEntry(companyId) {
+    const entry = { session: null, guard: null, stopping: null }
+    entry.guard = new LeaseGuard({
+      companyId, ttlMs: this.config.leaseTtlSec * 1000, safety: this.config.leaseSafety ?? 0.7,
+      ...(this.clock ? { clock: this.clock } : {}),
+      onLost: (reason) => queueMicrotask(() => this.fence(companyId, reason)),   // AUW10 vindo do banco também cerca
+    })
+    return entry
   }
 
   async #adoptSessions() {
     const rows = await this.db.sessionsToRun()
-    const now = new Date()
     for (const row of rows) {
-      if (this.sessions.has(row.company_id)) continue
+      if (this.sessions.has(row.company_id)) continue        // inclui as que ainda estão encerrando
       if (!RUNNABLE.has(row.status) && row.status !== 'disconnect_requested') continue
-      if (row.lease_owner && row.lease_owner !== this.db.workerId && row.lease_until && new Date(row.lease_until) > now) continue
       if (this.sessions.size >= this.config.maxSessions) { this.log.warn('limite de sessões deste worker atingido'); break }
-      if (!(await this.db.acquireLease(row.company_id, this.config.leaseTtlSec))) continue
-
-      if (row.status === 'disconnect_requested' && !row.has_auth) {
-        // nada a deslogar: a fila conclui o pedido de desconexão na volta abaixo
-        this.sessions.set(row.company_id, { session: null, lastRenewOk: this.now() })
+      // Aquisição ATÔMICA e pelo relógio do BANCO (nenhuma comparação com o relógio do Node).
+      const entry = this.#newEntry(row.company_id)
+      const startedAt = entry.guard.clock()
+      let ok
+      try { ok = await withTimeout(this.db.acquireLease(row.company_id, this.config.leaseTtlSec), this.#leaseOpMs, 'adquirir posse') } catch (e) {
+        this.log.warn({ company: row.company_id, err: e.message }, 'não conseguiu adquirir a posse agora')
         continue
       }
+      if (!ok) continue
+      entry.guard.confirm(startedAt)
+      this.sessions.set(row.company_id, entry)
+
+      if (row.status === 'disconnect_requested' && !row.has_auth) {
+        continue          // nada a deslogar: a fila conclui o pedido de desconexão na volta abaixo
+      }
       if ((row.status === 'connected' || row.status === 'connecting') && !row.has_auth) {
+        this.sessions.delete(row.company_id)
         await this.db.setState(row.company_id, 'disconnected', { error: 'Credenciais ausentes: conecte de novo' })
         await this.db.releaseLease(row.company_id)
         continue
       }
-      this.#startSession(row.company_id)
+      this.#startSession(row.company_id, entry)
     }
   }
 
-  #startSession(companyId) {
+  #startSession(companyId, entry = this.sessions.get(companyId) ?? this.#newEntry(companyId)) {
     const session = this.createSession(companyId, (id) => {
       const cur = this.sessions.get(id)
-      if (cur?.session === session) this.sessions.delete(id)
-    })
-    this.sessions.set(companyId, { session, lastRenewOk: this.now() })
+      if (cur?.session === session && !cur.stopping) this.sessions.delete(id)
+    }, entry.guard)
+    entry.session = session
     session.start().catch((e) => this.log.error({ company: companyId, err: e.message }, 'falha ao iniciar a sessão'))
     return session
   }
@@ -121,9 +177,12 @@ export class SessionManager {
     const entry = this.sessions.get(item.company_id)
     try {
       if (item.kind === 'connect') {
-        if (!entry?.session) this.#startSession(item.company_id)
+        if (entry?.stopping) throw new Error('sessão encerrando: tente de novo')
+        if (!entry) throw new Error('posse da sessão indisponível agora: tente de novo')   // nunca abre socket sem posse
+        if (!entry.session) this.#startSession(item.company_id)
         await this.db.completeOutbox(item.id)
       } else if (item.kind === 'disconnect') {
+        if (entry?.stopping) throw new Error('sessão encerrando: tente de novo')
         if (entry?.session) { this.sessions.delete(item.company_id); await entry.session.logoutAndStop() }
         else {
           await this.db.setState(item.company_id, 'logged_out')
@@ -144,20 +203,32 @@ export class SessionManager {
     }
   }
 
-  // Encerramento limpo: para a volta, encerra sessões SEM logout e libera as posses.
+  // Estado de cada sessão, para diagnóstico (log periódico / testes).
+  snapshot() {
+    return [...this.sessions.entries()].map(([companyId, e]) => ({
+      companyId, stopping: Boolean(e.stopping), leaseValid: e.guard.valid, msSinceConfirm: Math.round(e.guard.msSinceConfirm),
+      ...(e.session?.health ?? {}),
+    }))
+  }
+
+  // Encerramento limpo: para os laços, encerra sessões SEM logout e libera as posses.
   async shutdown() {
     this.running = false
-    clearTimeout(this.timer)
-    if (this.ticking) await this.ticking.catch(() => {})
+    for (const t of [this.timers.loop, this.timers.lease]) clearTimeout(t)
+    clearInterval(this.timers.watchdog)
+    const bound = (p) => withTimeout(Promise.resolve(p), this.config.shutdownTimeoutMs ?? 10000, 'encerramento').catch(() => {})
+    if (this.ticking) await bound(this.ticking)
+    if (this.renewing) await bound(this.renewing)
     const all = [...this.sessions.entries()]
     this.sessions.clear()
     await Promise.all(all.map(async ([companyId, e]) => {
-      if (e.session) await e.session.stop({ reason: 'shutdown' })
+      if (e.stopping) return bound(e.stopping)
+      if (e.session) await bound(e.session.stop({ reason: 'shutdown' }))
       else await this.db.releaseLease(companyId).catch(() => {})
     }))
   }
 }
 
 export function makeSessionFactory({ db, provider, authFactory, logger, config, versionResolver = null }) {
-  return (companyId, onStopped) => new CompanySession({ companyId, db, provider, authFactory, logger, config, onStopped, versionResolver })
+  return (companyId, onStopped, guard) => new CompanySession({ companyId, db, provider, authFactory, logger, config, onStopped, versionResolver, guard })
 }

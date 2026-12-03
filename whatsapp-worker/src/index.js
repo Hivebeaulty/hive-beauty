@@ -7,7 +7,7 @@ import { useDbAuthState } from './auth-state.js'
 import { SessionManager, makeSessionFactory } from './manager.js'
 import { WaVersionResolver } from './wa-version.js'
 
-const VERSION = '0.4.2'
+const VERSION = '0.5.0'
 
 async function main() {
   guardConsole()   // antes de carregar o Baileys: chaves da libsignal nunca vão para o log
@@ -20,8 +20,13 @@ async function main() {
     : await import('./provider/baileys.js')
 
   const pool = createPool(config)
-  const db = new WorkerDb(pool, config.workerId)
-  const authFactory = (companyId) => useDbAuthState({ db, companyId, masterKey, keyVersion: config.keyVersion, baileys: provider.baileysUtils })
+  // pool PRÓPRIO da posse: o tráfego de credenciais do Baileys nunca a deixa esperando por conexão
+  const leasePool = createPool(config, { max: 2, name: 'aurea-wa-lease' })
+  const db = new WorkerDb(pool, config.workerId, leasePool)
+  const authFactory = (companyId, { guard, onPersistenceFailure } = {}) => useDbAuthState({
+    db, companyId, masterKey, keyVersion: config.keyVersion, baileys: provider.baileysUtils, guard, onPersistenceFailure,
+    retry: { attempts: config.persistAttempts, baseMs: config.persistBaseMs },
+  })
   // Versão atual do WhatsApp Web, consultada ao conectar (o provedor falso dos testes não tem fontes e usa a reserva).
   const versionResolver = new WaVersionResolver({ sources: provider.versionSources ?? {}, override: config.waVersion, log })
   const manager = new SessionManager({
@@ -37,6 +42,7 @@ async function main() {
     const force = setTimeout(() => { log.error('encerramento demorou demais: saindo à força'); process.exit(code || 1) }, config.shutdownTimeoutMs)
     try { await manager.shutdown() } catch (e) { log.error({ err: e.message }, 'erro no encerramento') }
     await pool.end().catch(() => {})
+    await leasePool.end().catch(() => {})
     clearTimeout(force)
     log.info('encerrado')
     process.exit(code)
@@ -46,7 +52,7 @@ async function main() {
   process.on('unhandledRejection', (e) => log.error({ err: e?.message }, 'promessa rejeitada sem tratamento'))
   process.on('uncaughtException', (e) => { log.fatal({ err: e?.message }, 'erro fatal'); shutdown('uncaughtException', 1) })
 
-  log.info({ worker: config.workerId, provider: config.provider, version: VERSION, pid: process.pid, ignoreGroups: config.ignoreGroups }, 'worker iniciado')
+  log.info({ worker: config.workerId, provider: config.provider, version: VERSION, pid: process.pid, ignoreGroups: config.ignoreGroups, ignoreStatus: config.ignoreStatus, leaseTtlSec: config.leaseTtlSec, leaseRenewMs: config.leaseRenewMs }, 'worker iniciado')
   await db.workerStarted(VERSION).catch((e) => log.warn({ err: e.message }, 'não registrou o início do processo (migration 0047 pendente?)'))
   manager.start()
 }

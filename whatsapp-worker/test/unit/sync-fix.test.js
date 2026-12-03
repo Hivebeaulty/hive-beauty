@@ -32,7 +32,7 @@ test('Baileys nunca pede ao celular cópia de mensagem (cache sempre responde "j
 
 test('grupos, transmissões, status e canais são ignorados antes de decifrar; conversas individuais não', () => {
   const o = socketOptions({ auth: fakeAuth, logger: silentLogger })
-  for (const j of ['120363430174347833@g.us', 'status@broadcast', '123@broadcast', '456@newsletter']) assert.equal(o.shouldIgnoreJid(j), true, j)
+  for (const j of ['120363430174347833@g.us', '123@broadcast', '456@newsletter']) assert.equal(o.shouldIgnoreJid(j), true, j)
   for (const j of ['5511987654321@s.whatsapp.net', '256143276384440@lid', 's.whatsapp.net']) assert.equal(o.shouldIgnoreJid(j), false, j)
   assert.equal(socketOptions({ auth: fakeAuth, logger: silentLogger, ignoreGroups: false }).shouldIgnoreJid('1@g.us'), false)
 })
