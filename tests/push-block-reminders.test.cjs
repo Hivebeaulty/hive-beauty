@@ -70,7 +70,7 @@ test("a função de envio reserva e envia os lembretes sem derrubar o aviso de a
   assert.match(section, /try \{[\s\S]*push_claim_due_block_reminders[\s\S]*\} catch/);
   assert.match(section, /PGRST202/, "0056 ainda não aplicada: segue sem lembrete");
   assert.match(section, /pushTo\(/);
-  assert.match(edge, /JSON\.stringify\(\{ \.\.\.appt, blocks, overdue \}\)/);
+  assert.match(edge, /JSON\.stringify\(\{ \.\.\.appt, blocks, whatsapp: wa, overdue \}\)/);
 });
 
 test("opções da tela: horário e dia todo, todas dentro da faixa do banco", () => {

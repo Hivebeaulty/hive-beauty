@@ -37,6 +37,9 @@ test("worker 0.4.1: só o 401 apaga credenciais; 500 e 411 reconectam", () => {
   assert.doesNotMatch(utils, /case (500|411): return 'logged_out'/);
   const session = read("whatsapp-worker/src/session.js");
   assert.match(session, /kind === 'bad_session'/);
-  assert.match(read("whatsapp-worker/src/index.js"), /const VERSION = '0\.4\.1'/);
-  assert.match(read("whatsapp-worker/package.json"), /"version": "0\.4\.1"/);
+  // a versão do worker não é mais travada aqui (o teste falhava a cada versão nova); só precisa ser igual nos dois arquivos
+  const idx = read("whatsapp-worker/src/index.js").match(/const VERSION = '(\d+\.\d+\.\d+)'/);
+  const pkg = JSON.parse(read("whatsapp-worker/package.json"));
+  assert.ok(idx, "VERSION em src/index.js");
+  assert.equal(pkg.version, idx[1], "package.json e src/index.js na mesma versão");
 });

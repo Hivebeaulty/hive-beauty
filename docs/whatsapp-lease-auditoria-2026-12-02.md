@@ -41,6 +41,12 @@ não depende disso: nenhuma espera pode mais parar a renovação nem manter o so
 - Migration 0057 (a aprovar): `lease_epoch`; `acquire_lease` deixa a execução NOVA do mesmo grupo assumir de imediato a posse da
   anterior (a antiga passa a receber AUW10); `wa_get_status`/`session_ready` exigem posse vigente; view `v_session_health`.
 
+### Correção posterior: migration 0059
+A 0057 fez `session_ready` e `wa_get_status` exigirem posse vigente. Isso tinha um efeito colateral: ao reiniciar o worker de
+forma limpa (a posse é liberada, `lease_until` nulo) as confirmações deixavam de entrar na fila durante o reinício. A **0059**
+recria as duas funções: posse VENCIDA continua contando como "não pronto"; posse LIBERADA volta a depender só do sinal recente.
+Aplicar a 0059 em produção se a 0057 já foi aplicada.
+
 ## 3. ACK de status
 Fato (node_modules): `stanza-ack.js` e `messages-recv.js` são IDÊNTICOS no Baileys rc14 e no 7.0.0 → não há correção em versão
 posterior. Com `shouldIgnoreJid` ligado, o Baileys responde NACK com erro 500 às mensagens ignoradas (inclusive `status@broadcast`);

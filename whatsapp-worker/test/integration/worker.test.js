@@ -23,7 +23,7 @@ const masterKey = randomBytes(32)
 let admin, user, company, companyB, client, clientB
 const pools = []
 
-function newWorker(workerId, cfgOver = {}) {
+function newWorker(workerId, cfgOver = {}, opts = {}) {
   const pool = new pg.Pool({ connectionString: WORKER_URL, max: 4 })
   pool.on('error', () => {})
   pools.push(pool)
@@ -33,7 +33,7 @@ function newWorker(workerId, cfgOver = {}) {
     maxQrCycles: 5, reconnectBaseMs: 5, reconnectMaxMs: 20, ...cfgOver,
   }
   const authFactory = (cid) => useDbAuthState({ db, companyId: cid, masterKey, baileys: fake.baileysUtils })
-  const manager = new SessionManager({ db, config, logger: silent, createSession: makeSessionFactory({ db, provider: fake, authFactory, logger: silent, config }) })
+  const manager = new SessionManager({ db, config, logger: silent, createSession: makeSessionFactory({ db, provider: fake, authFactory, logger: silent, config }), ...(opts.clock ? { clock: opts.clock } : {}) })
   return { pool, db, manager, config }
 }
 
@@ -158,19 +158,17 @@ test('I4 banco derruba as conexões do worker: a próxima volta se recupera e a 
   await w.manager.shutdown()
 })
 
-test('I5 banco fora por quase todo o prazo da posse: a sessão para por segurança', async () => {
-  let t = Date.now()
-  const w = newWorker('it-w1', { leaseTtlSec: 60 })
-  w.manager.now = () => t
+test('I5 banco fora por quase todo o prazo da posse: a sessão é cercada por segurança', async () => {
+  let t = 1000
+  const w = newWorker('it-w1', { leaseTtlSec: 60, leaseOpTimeoutMs: 500, shutdownTimeoutMs: 2000 }, { clock: () => t })
   await connectFresh(w)
-  const real = w.db.heartbeat.bind(w.db)
   w.db.heartbeat = async () => { throw new Error('banco fora') }
-  t += 30000; await w.manager.tick()
-  assert.equal(w.manager.sessions.size, 1, 'ainda dentro do prazo')
-  t += 25000; await w.manager.tick()
-  assert.equal(w.manager.sessions.size, 0, 'passou de 80% do prazo sem renovar')
+  w.db.acquireLease = async () => { throw new Error('banco fora') }
+  t += 30000; await w.manager.renewLeases(); w.manager.watchdog()
+  assert.equal(w.manager.sessions.size, 1, 'ainda dentro do prazo (42 s)')
+  t += 25000; await w.manager.renewLeases(); w.manager.watchdog()
+  assert.ok(await until(() => w.manager.sessions.size === 0), 'passou do prazo sem renovar: cercada')
   assert.ok(FakeHub.last().ended)
-  w.db.heartbeat = real
   await w.manager.shutdown()
 })
 
@@ -192,12 +190,12 @@ test('I6 dois workers: só um fica com a sessão; o outro assume depois que a po
   await w2.manager.shutdown()
 })
 
-test('I7 posse tomada por outro worker: este para a sessão na próxima volta', async () => {
+test('I7 posse tomada por outro worker: este cerca a sessão na próxima renovação', async () => {
   const w = newWorker('it-w1')
   await connectFresh(w)
   await admin.query(`update whatsapp_private.sessions set lease_owner = 'intruso', lease_until = now() + interval '1 minute' where company_id = $1`, [company])
-  await w.manager.tick()
-  assert.equal(w.manager.sessions.size, 0)
+  await w.manager.renewLeases()
+  assert.ok(await until(() => w.manager.sessions.size === 0))
   assert.ok(FakeHub.last().ended)
   assert.ok(!FakeHub.last().loggedOut)
 })
