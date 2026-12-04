@@ -3,6 +3,8 @@
 //   1) Aviso antes de cada atendimento (0048): push_claim_due_alerts reserva e devolve o que chegou na hora.
 //   1b) Lembrete dos compromissos da agenda — bloqueios de horário com lembrete (0056):
 //      push_claim_due_block_reminders. Um erro aqui (ou a 0056 ainda não aplicada) não derruba o aviso de atendimento.
+//   1c) Aviso de WhatsApp desconectado/inativo para dono e admin (0058): push_claim_whatsapp_alerts. Um erro aqui
+//      (ou a 0058 ainda não aplicada) também não derruba os outros avisos.
 //   2) Aviso semanal de clientes sumidas (0049): às segundas, push_claim_weekly_overdue devolve quem deve
 //      receber; a função conta as sumidas da empresa (mesma regra de lib/hive/relationship.ts) e envia se
 //      houver pelo menos uma. Aparelho que o serviço de push recusa (404/410) é removido.
@@ -30,6 +32,10 @@ type Alert = {
 type BlockAlert = {
   alert_block_id: string; alert_remind_at: string; alert_start: string; alert_end: string;
   alert_all_day: boolean; alert_reason: string | null; alert_before: number; subs: Sub[] | null;
+};
+type WaAlert = {
+  out_company_id: string; out_company_name: string; out_kind: "down" | "recovered";
+  out_reason: "stale" | "error" | "logged_out"; out_down_minutes: number; subs: Sub[] | null;
 };
 type Recipient = { out_member_id: string; out_company_id: string; subs: Sub[] | null };
 type Payload = { title: string; body: string; url: string; tag: string };
@@ -102,6 +108,17 @@ export function blockReminderNotification(r: {
   return { title: `${lead}: ${label}`, body: when, url: `/agenda?data=${startDay}`, tag: `block-${r.id}` };
 }
 // ---------------------------------------------------------------------------------------------------------------
+
+// --- Texto do aviso de WhatsApp desconectado/inativo (0058). O teste tests/push-whatsapp-alerts.test.cjs executa ESTE trecho. ---
+export function whatsappAlertNotification(a: { kind: "down" | "recovered"; reason: "stale" | "error" | "logged_out"; company: string; minutes: number; companyId: string }) {
+  const company = (a.company ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || "Sua empresa";
+  const base = { url: "/mais/configuracoes", tag: `whatsapp-${a.companyId}` };
+  if (a.kind === "recovered") return { ...base, title: "WhatsApp reconectado", body: `${company}: voltou a funcionar.` };
+  if (a.reason === "logged_out") return { ...base, title: "WhatsApp desconectado", body: `${company}: o aparelho foi removido do celular. Toque para ler o QR de novo.` };
+  if (a.reason === "error") return { ...base, title: "WhatsApp com erro", body: `${company}: a conexão não voltou sozinha. Toque para reconectar.` };
+  return { ...base, title: "WhatsApp inativo", body: `${company}: sem sinal do servidor há ${minutesLabel(Math.max(1, a.minutes))}. As mensagens automáticas podem não sair.` };
+}
+// ---------------------------------------------------------------------------------------------------------------------------
 
 /** Texto do aviso antes do atendimento: "Daqui a 30 min: Ana" / "Gel nas mãos às 14:30". */
 export function buildPayload(a: Alert): Payload {
@@ -214,6 +231,28 @@ Deno.serve(async (req) => {
     log({ kind: "block", error: (e as Error).message });
   }
 
+  // 1c) WhatsApp desconectado/inativo (0058). Erro aqui não derruba os outros avisos; PGRST202 = 0058 ainda não aplicada.
+  const wa = { companies: 0, sent: 0, failed: 0, dropped: 0, missing: false, error: false };
+  try {
+    const { data: wd, error: e4 } = await admin.rpc("push_claim_whatsapp_alerts");
+    if (e4) {
+      if (e4.code === "PGRST202") wa.missing = true;
+      else throw new Error(e4.message);
+    } else {
+      const items = (wd as WaAlert[]) ?? [];
+      wa.companies = items.length;
+      for (const w of items) {
+        const payload = whatsappAlertNotification({
+          kind: w.out_kind, reason: w.out_reason, company: w.out_company_name, minutes: w.out_down_minutes, companyId: w.out_company_id,
+        });
+        await pushTo(w.subs ?? [], payload, w.out_kind === "recovered" ? 3600 : 6 * 3600, wa, dead, { companyId: w.out_company_id, kind: `whatsapp-${w.out_kind}`, reason: w.out_reason });
+      }
+    }
+  } catch (e) {
+    wa.error = true;
+    log({ kind: "whatsapp", error: (e as Error).message });
+  }
+
   // 2) Aviso semanal de clientes sumidas (um erro aqui não derruba o aviso de atendimento)
   const overdue = { members: 0, sent: 0, failed: 0, dropped: 0, none: 0, error: false };
   try {
@@ -234,6 +273,6 @@ Deno.serve(async (req) => {
   }
 
   if (dead.length) await admin.rpc("push_drop_subscriptions", { p_ids: dead });
-  if (appt.alerts || overdue.members || blocks.reminders) log({ ...appt, blocks, overdue });
-  return new Response(JSON.stringify({ ...appt, blocks, overdue }), { status: 200, headers: { "Content-Type": "application/json" } });
+  if (appt.alerts || overdue.members || blocks.reminders || wa.companies) log({ ...appt, blocks, whatsapp: wa, overdue });
+  return new Response(JSON.stringify({ ...appt, blocks, whatsapp: wa, overdue }), { status: 200, headers: { "Content-Type": "application/json" } });
 });

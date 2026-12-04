@@ -1,12 +1,12 @@
-# fix(whatsapp): posse (lease) com cerca, estado operacional real e ACK de status — worker 0.5.0
+# feat(push): aviso no celular quando o WhatsApp está desconectado ou inativo (+ correção da 0057)
 
-Corrige a perda de posse de 02/12/2026 (AUW10 em cascata). Relatório completo: `docs/whatsapp-lease-auditoria-2026-12-02.md`.
+- **0058**: `push_claim_whatsapp_alerts()` + tabela `push_whatsapp_alert_state`. Avisa dono/admin com aparelho inscrito:
+  inativo (sem sinal do worker, após 5 min), erro e aparelho removido (na hora); repete a cada 6 h; avisa quando reconecta.
+  Não avisa em desconexão feita pelo app, empresa que nunca conectou, empresa inativa.
+- **Edge Function** `push-appointment-alerts`: nova etapa 1c (erro aqui não derruba os outros avisos; 0058 ausente = ignora).
+- **0059**: corrige a 0057 — `session_ready`/`wa_get_status` não podem bloquear a fila quando a posse foi LIBERADA num reinício limpo do worker.
+- Testes: `supabase/tests/local/0058_local.sh` (21 cenários, Postgres real), `tests/push-whatsapp-alerts.test.cjs`; integração do worker
+  ajustada (I5/I7) e `whatsapp-quedas.test.cjs` sem travar a versão do worker.
 
-- Renovação da posse em timer próprio (independente da fila), com timeout, pool próprio e vigia que cerca a sessão se a posse não for comprovada.
-- `worker_id` por execução (`<grupo>~<boot>-<rand>`); migration 0057 faz a execução nova do mesmo grupo assumir de imediato e cercar a antiga.
-- "Conectado" só com socket aberto + posse + credenciais + gravação de teste confirmada.
-- Persistência de credenciais com retry e buffer (nada descartado em silêncio); falha esgotada tira a sessão de operação.
-- Status (`status@broadcast`) passa pelo ACK normal; `WA_IGNORE_STATUS=true` reverte.
-
-**Antes do deploy:** cancelar os pedidos `disconnect` pendentes se não forem intencionais (apagam credenciais) — ver seção 4 do relatório.
-**Migration 0057:** aditiva, aplicar ANTES do worker novo. **Testes:** `npm test` 105/105; integração (`run-local.sh`) ainda precisa rodar.
+**Ordem:** aplicar 0058 e 0059 → publicar a função `push-appointment-alerts` (sem JWT). Resultado local: `npm test` raiz 338/338,
+worker 105/105, integração do worker 36/36, 0058_local 21/21.

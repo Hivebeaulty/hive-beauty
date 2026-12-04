@@ -96,3 +96,39 @@ atendimento segue igual (um erro no lembrete nunca derruba o aviso de atendiment
 
 Pela profissional: escolher **Sem lembrete** no compromisso. Geral: `update blocked_times set remind_before_minutes = null;`
 (o aviso de atendimento e o de clientes sumidas não são afetados).
+
+## WhatsApp desconectado ou inativo (migration 0058)
+
+Quando o WhatsApp da empresa cai, **dono e administradores** com aparelho inscrito recebem no celular:
+**"WhatsApp inativo"** / **"WhatsApp com erro"** / **"WhatsApp desconectado"** e, quando volta, **"WhatsApp reconectado"**.
+Ao tocar, abre **Mais → Configurações** (onde está o painel do WhatsApp). O aviso de "reconectado" usa a mesma tag e
+substitui o de "fora do ar" no aparelho.
+
+| Situação (empresa que já conectou alguma vez) | Quando avisa |
+|---|---|
+| `inativo`: status "conectado/conectando", mas sem sinal do worker (`last_seen_at` antigo) ou com a posse vencida | depois de **5 min** (não avisa em deploy/reinício do worker) |
+| `erro`: o worker desistiu de reconectar | na hora |
+| `desconectado`: o celular removeu o aparelho (precisa ler o QR de novo) | na hora |
+
+- **Não avisa:** desconectar pelo próprio app (termina sem erro), empresa que nunca conectou, empresa inativa, profissionais
+  e recepção. Quem não tem aparelho inscrito não gasta o aviso (se inscrever depois, ainda recebe).
+- **Repetição:** um aviso por ocorrência; se continuar fora do ar, lembra a cada **6 h**.
+- **Mesmo caminho dos outros avisos:** o `pg_cron` do minuto chama `push-appointment-alerts`, que chama
+  `push_claim_whatsapp_alerts()`. O estado fica em `push_whatsapp_alert_state` (uma linha por empresa com problema aberto).
+  Um erro aqui não derruba os outros avisos; `"whatsapp":{"missing":true}` nos logs = a 0058 ainda não foi aplicada.
+- **Desligar para uma pessoa:** `update push_prefs set whatsapp_alert = false where member_id = '<id do membro>';`
+  (o membro precisa ter linha em `push_prefs`; ainda não há botão na tela). Geral: tire a chamada ou desative os avisos no aparelho.
+
+### Ordem de publicação
+1. Aplicar a migration `0058` (e a `0059`, que corrige a `0057`: ver `whatsapp-lease-auditoria-2026-12-02.md`).
+2. Publicar de novo a função `push-appointment-alerts` (**sem JWT**, como antes).
+3. Conferir que o seu aparelho está inscrito: Configurações → Avisos no celular → **Testar neste aparelho**.
+
+### Como testar
+- Banco: `supabase/tests/local/0058_local.sh` (Postgres local, 21 cenários) e `tests/push-whatsapp-alerts.test.cjs`.
+- De ponta a ponta, SEM derrubar o WhatsApp de verdade: no SQL Editor, simule uma ocorrência antiga e espere o minuto do cron:
+  ```sql
+  insert into push_whatsapp_alert_state (company_id, reason, down_since) values ('<id da empresa>', 'stale', now() - interval '10 minutes')
+  on conflict (company_id) do nothing;   -- avisa no próximo minuto SE a sessão estiver realmente inativa; senão a ocorrência é fechada
+  ```
+  Como a ocorrência só vale se a sessão está mesmo com problema, o jeito mais fiel é parar o worker na Discloud por ~6 min.
