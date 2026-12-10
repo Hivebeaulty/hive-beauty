@@ -5,10 +5,10 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
 import { getPeriodRange, periodBoundsISO, PERIOD_LABEL, type Period } from "@/lib/hive/period";
-import { expenseEffectiveDate, isWithinPeriod } from "@/lib/hive/finance";
+import { expenseEffectiveDate, isWithinPeriod, pendingReference, splitPendingByPeriod } from "@/lib/hive/finance";
 import { formatMoney } from "@/lib/hive/format";
 import { FORECAST_STATUSES, forecastFor, periodHasFuture, type Forecast, type ForecastRow } from "@/lib/hive/forecast";
-import { getActiveProfessionals, type Professional } from "@/lib/hive/schedule";
+import { getActiveProfessionals } from "@/lib/hive/schedule";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,10 @@ type PendingPayment = {
   description: string | null;
   amount: number;
   paid_amount: number | null;
+  created_at: string;
+  appointment_id: string | null;
   clients: { name: string } | null;
+  appointments: { scheduled_start: string; services: { name: string } | { name: string }[] | null } | null;
 };
 
 const PERIOD_OPTIONS: Period[] = ["hoje", "semana", "mes", "mes_anterior", "personalizado"];
@@ -67,8 +70,8 @@ export function FinanceiroContent() {
   const [expenseCount, setExpenseCount] = useState(0);
   const [byService, setByService] = useState<{ name: string; count: number; total: number }[]>([]);
   const [byProfessional, setByProfessional] = useState<{ name: string; count: number; total: number }[]>([]);
-  const [professionals, setProfessionals] = useState<Professional[]>([]);
   const [pending, setPending] = useState<PendingPayment[]>([]);
+  const [pendingSplit, setPendingSplit] = useState({ inPeriod: 0, outOfPeriod: 0 });
   const [forecast, setForecast] = useState<Forecast | null>(null);
 
   const range = period === "personalizado" ? { start: customStart, end: customEnd } : getPeriodRange(period);
@@ -93,13 +96,15 @@ export function FinanceiroContent() {
           .gte("scheduled_start", bounds.from)
           .lte("scheduled_start", bounds.to),
         getActiveProfessionals(supabase, companyId),
+        // Pendências: todas as em aberto (limite alto para a separação
+        // dentro/fora do período fechar com o total da RPC); a lista mostra as 6 mais recentes.
         supabase
           .from("payments")
-          .select("id, description, amount, paid_amount, clients(name)")
+          .select("id, description, amount, paid_amount, created_at, appointment_id, clients(name), appointments(scheduled_start, services(name))")
           .eq("company_id", companyId)
           .in("status", ["pendente", "parcial"])
           .order("created_at", { ascending: false })
-          .limit(6),
+          .limit(1000),
         // Previsão: concluídos + em aberto do período (cancelados e faltas ficam de fora).
         supabase
           .from("appointments")
@@ -128,7 +133,6 @@ export function FinanceiroContent() {
     }
     setByService([...svcMap.entries()].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.total - a.total));
 
-    setProfessionals(profs);
     const profMap = new Map<string, { count: number; total: number }>();
     for (const a of apptRows) {
       const cur = profMap.get(a.professional_member_id) ?? { count: 0, total: 0 };
@@ -144,6 +148,9 @@ export function FinanceiroContent() {
     );
 
     setPending((pend as unknown as PendingPayment[]) ?? []);
+    // A RPC devolve o pendente TOTAL (todas as pendências em aberto). Aqui a
+    // separação dentro/fora do período, para a conta do mês fechar.
+    setPendingSplit(splitPendingByPeriod((pend as unknown as PendingPayment[]) ?? [], start, end));
     setForecast(forecastFor((fRows as ForecastRow[] | null) ?? [], start, end));
     setLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,12 +165,20 @@ export function FinanceiroContent() {
       <PageHeader
         title="Financeiro"
         actions={
-          <Link href="/financeiro/receitas/novo">
-            <Button size="sm">
-              <Plus className="size-4" />
-              Recebimento
-            </Button>
-          </Link>
+          <div className="flex gap-2">
+            <Link href="/financeiro/despesas/novo">
+              <Button size="sm" variant="secondary">
+                <Plus className="size-4" />
+                Despesa
+              </Button>
+            </Link>
+            <Link href="/financeiro/receitas/novo">
+              <Button size="sm">
+                <Plus className="size-4" />
+                Recebimento
+              </Button>
+            </Link>
+          </div>
         }
       />
 
@@ -228,7 +243,7 @@ export function FinanceiroContent() {
           <Card>
             <h2 className="mb-1 text-sm font-semibold text-ink-700">Receita</h2>
             <p className="mb-4 text-xs text-ink-400">
-              Faturamento é o que foi cobrado; recebido é o que já entrou; pendente é o que falta receber.
+              Valores do período selecionado. Faturamento é o que foi cobrado; recebido é o que já entrou; pendente é o que falta receber de receitas geradas no período.
             </p>
             <div className="grid grid-cols-3 gap-3">
               <div>
@@ -240,10 +255,19 @@ export function FinanceiroContent() {
                 <p className="text-xs text-ink-400">Recebido</p>
               </div>
               <div>
-                <p className="text-lg font-semibold text-warning sm:text-xl">{formatMoney(indicators?.pendente)}</p>
+                <p className="text-lg font-semibold text-warning sm:text-xl">{formatMoney(pendingSplit.inPeriod)}</p>
                 <p className="text-xs text-ink-400">Pendente</p>
               </div>
             </div>
+            {pendingSplit.outOfPeriod > 0 && (
+              <p className="mt-3 text-xs text-ink-400">
+                Mais {formatMoney(pendingSplit.outOfPeriod)} em pendências de outros períodos —{" "}
+                <Link href="/financeiro/receitas?status=pendente" className="font-medium text-ink-600 underline">
+                  ver pendências
+                </Link>
+                .
+              </p>
+            )}
           </Card>
 
           {/* Despesas -------------------------------------------------- */}
@@ -288,8 +312,9 @@ export function FinanceiroContent() {
             </Card>
           )}
 
-          {/* Visão por profissional — só com 2+ ativas, sem virar ranking */}
-          {professionals.length > 1 && byProfessional.length > 0 && (
+          {/* Visão por profissional — aparece mesmo com 1 profissional ativa:
+              é o que os Relatórios prometem ("Resultados por profissional estão em Financeiro"). */}
+          {byProfessional.length > 0 && (
             <Card>
               <h2 className="mb-3 text-sm font-semibold text-ink-700">Por profissional</h2>
               <div className="space-y-2.5">
@@ -318,18 +343,26 @@ export function FinanceiroContent() {
               <p className="text-sm text-ink-300">Nenhuma pendência agora.</p>
             ) : (
               <div className="space-y-1">
-                {pending.map((p) => (
-                  <Link
-                    key={p.id}
-                    href={`/financeiro/receitas/${p.id}`}
-                    className="flex items-center justify-between rounded-md py-1.5 hover:bg-ink-50"
-                  >
-                    <span className="text-sm font-medium text-ink-800">{p.clients?.name ?? p.description ?? "Recebimento"}</span>
-                    <span className="text-sm font-semibold text-warning">
-                      {formatMoney(Number(p.amount) - Number(p.paid_amount ?? 0))}
-                    </span>
-                  </Link>
-                ))}
+                {pending.slice(0, 6).map((p) => {
+                  const ref = pendingReference(p);
+                  return (
+                    <Link
+                      key={p.id}
+                      href={`/financeiro/receitas/${p.id}`}
+                      className="flex items-center justify-between gap-3 rounded-md py-1.5 hover:bg-ink-50"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-ink-800">{p.clients?.name ?? p.description ?? "Recebimento"}</span>
+                        <span className="block truncate text-xs text-ink-400">
+                          {ref.date} · {ref.origin}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-sm font-semibold text-warning">
+                        {formatMoney(Number(p.amount) - Number(p.paid_amount ?? 0))}
+                      </span>
+                    </Link>
+                  );
+                })}
               </div>
             )}
           </Card>

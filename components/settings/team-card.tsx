@@ -62,8 +62,7 @@ export function TeamCard({ companyId, currentMemberId }: { companyId: string; cu
       <div>
         <h2 className="text-sm font-semibold text-ink-700">Equipe</h2>
         <p className="text-xs text-ink-400">
-          Quem está ativa aparece nos seletores de profissional da Agenda. Convite por e-mail ainda não existe —
-          novas integrantes precisam ser adicionadas diretamente no banco por enquanto.
+          Quem está ativa aparece nos seletores de profissional da Agenda.
         </p>
       </div>
 

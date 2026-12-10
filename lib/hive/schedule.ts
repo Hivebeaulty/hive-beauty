@@ -34,12 +34,17 @@ function timeToMinutes(t: string) {
   const [h, m] = t.split(":").map(Number);
   return h * 60 + m;
 }
-function minutesToTime(min: number) {
+export function minutesToTime(min: number) {
   const h = Math.floor(min / 60)
     .toString()
     .padStart(2, "0");
   const m = (min % 60).toString().padStart(2, "0");
   return `${h}:${m}`;
+}
+
+/** Arredonda minutos para o passo da grade (15 min), para o "clicar para criar". */
+export function roundToQuarterHour(minutes: number) {
+  return Math.round(minutes / 15) * 15;
 }
 
 // A causa mais provável de "nenhum horário aparece" não é um bug na conta
@@ -140,6 +145,66 @@ export async function getSlotGrid(params: SlotParams): Promise<SlotInfo[]> {
 export async function getAvailableSlots(params: SlotParams): Promise<string[]> {
   const grid = await getSlotGrid(params);
   return grid.filter((s) => !s.occupied).map((s) => s.time);
+}
+
+// ---------------------------------------------------------------------------
+// Horário de funcionamento — o que a grade semanal mostra como fechado (A2).
+// Mesma regra de prioridade do getSlotGrid: o horário próprio da profissional
+// vale para ela; sem ele, vale o horário padrão da empresa.
+// ---------------------------------------------------------------------------
+export type BusinessHourRow = {
+  weekday: number; // 0 = domingo ... 6 = sábado
+  professional_member_id: string | null;
+  start_time: string;
+  end_time: string;
+};
+export type BusinessWindow = { start: number; end: number }; // minutos desde meia-noite
+
+/** Janelas de funcionamento de um dia da semana, já resolvidas (override aplicado). */
+export function resolveBusinessWindows(
+  rows: BusinessHourRow[],
+  weekday: number,
+  professionalId: string | null
+): BusinessWindow[] {
+  const dayRows = rows.filter((r) => r.weekday === weekday);
+  const own = professionalId !== null ? dayRows.filter((r) => r.professional_member_id === professionalId) : [];
+  const use = own.length > 0 ? own : dayRows.filter((r) => r.professional_member_id === null);
+  return use
+    .map((r) => ({ start: timeToMinutes(r.start_time.slice(0, 5)), end: timeToMinutes(r.end_time.slice(0, 5)) }))
+    .filter((w) => w.end > w.start)
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Trechos FECHADOS dentro da faixa exibida: o complemento das janelas de funcionamento. */
+export function closedIntervals(windows: BusinessWindow[], rangeStart: number, rangeEnd: number): BusinessWindow[] {
+  const out: BusinessWindow[] = [];
+  let cursor = rangeStart;
+  for (const w of [...windows].sort((a, b) => a.start - b.start)) {
+    const s = Math.max(w.start, rangeStart);
+    const e = Math.min(w.end, rangeEnd);
+    if (e <= s) continue;
+    if (s > cursor) out.push({ start: cursor, end: s });
+    cursor = Math.max(cursor, e);
+  }
+  if (cursor < rangeEnd) out.push({ start: cursor, end: rangeEnd });
+  return out;
+}
+
+/** Um minuto está dentro do funcionamento? (para o "clicar para criar" ignorar o fechado). */
+export function isOpenAt(windows: BusinessWindow[], minutes: number): boolean {
+  return windows.some((w) => minutes >= w.start && minutes < w.end);
+}
+
+/** Todas as linhas de business_hours da empresa (leitura leve, sem filtro por dia). */
+export async function getBusinessHours(
+  supabase: SupabaseClient,
+  companyId: string
+): Promise<BusinessHourRow[]> {
+  const { data } = await supabase
+    .from("business_hours")
+    .select("weekday, professional_member_id, start_time, end_time")
+    .eq("company_id", companyId);
+  return (data as BusinessHourRow[]) ?? [];
 }
 
 // ---------------------------------------------------------------------------

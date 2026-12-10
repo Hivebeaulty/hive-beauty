@@ -1,17 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { useSettingsSave } from "@/components/settings/settings-save";
 
 const WEEKDAY_LABEL = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 
 type DayConfig = { open: boolean; start: string; end: string };
 
 // Sugestão só pra não deixar a operadora preenchendo 7 linhas do zero — nada
-// é gravado até ela conferir e apertar "Salvar horários".
+// é gravado até ela conferir e salvar (pelo botão único da página).
 const SUGGESTED_DAYS: DayConfig[] = [
   { open: false, start: "09:00", end: "19:00" }, // domingo
   { open: true, start: "09:00", end: "19:00" },
@@ -26,7 +27,6 @@ export function BusinessHoursCard({ companyId }: { companyId: string }) {
   const toast = useToast();
   const [days, setDays] = useState<DayConfig[]>(SUGGESTED_DAYS);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [hadExisting, setHadExisting] = useState(false);
 
   useEffect(() => {
@@ -55,14 +55,13 @@ export function BusinessHoursCard({ companyId }: { companyId: string }) {
     setDays((prev) => prev.map((d, idx) => (idx === i ? { ...d, ...patch } : d)));
   }
 
-  async function handleSave() {
+  const handleSave = useCallback(async (): Promise<boolean> => {
     const invalid = days.some((d) => d.open && d.start >= d.end);
     if (invalid) {
       toast.error("Tem um dia com horário de término antes do início. Confira antes de salvar.");
-      return;
+      return false;
     }
 
-    setSaving(true);
     const supabase = createClient();
     // Sem constraint única em (company_id, weekday) pra dar upsert — apaga o
     // horário padrão da empresa (professional_member_id nulo) e recria do
@@ -82,13 +81,16 @@ export function BusinessHoursCard({ companyId }: { companyId: string }) {
       }));
 
     const { error } = rows.length > 0 ? await supabase.from("business_hours").insert(rows) : { error: null };
-    setSaving(false);
-    if (error) toast.error("Não foi possível salvar o horário de funcionamento.");
-    else {
-      setHadExisting(true);
-      toast.success("Horário de funcionamento atualizado.");
+    if (error) {
+      toast.error("Não foi possível salvar o horário de funcionamento.");
+      return false;
     }
-  }
+    setHadExisting(true);
+    return true;
+  }, [companyId, days, toast]);
+
+  // Salva junto com as outras seções, pelo botão único da página.
+  useSettingsSave("horarios", handleSave, !loading);
 
   return (
     <div className="space-y-4 rounded-lg border border-ink-100 bg-surface p-5">
@@ -103,40 +105,44 @@ export function BusinessHoursCard({ companyId }: { companyId: string }) {
         </p>
       )}
 
-      <div className="space-y-2.5">
-        {WEEKDAY_LABEL.map((label, i) => {
-          const d = days[i];
-          return (
-            <div key={label} className="flex items-center gap-3">
-              <Switch checked={d.open} onChange={(v) => updateDay(i, { open: v })} label={label} disabled={loading} />
-              <span className="w-16 shrink-0 text-sm text-ink-700">{label.slice(0, 3)}</span>
-              {d.open ? (
-                <div className="flex flex-1 items-center gap-1.5">
-                  <input
-                    type="time"
-                    value={d.start}
-                    onChange={(e) => updateDay(i, { start: e.target.value })}
-                    className="w-full rounded border border-ink-200 bg-surface px-2 py-1.5 text-sm text-ink-800 outline-none focus:border-ink-800"
-                  />
-                  <span className="text-ink-300">–</span>
-                  <input
-                    type="time"
-                    value={d.end}
-                    onChange={(e) => updateDay(i, { end: e.target.value })}
-                    className="w-full rounded border border-ink-200 bg-surface px-2 py-1.5 text-sm text-ink-800 outline-none focus:border-ink-800"
-                  />
-                </div>
-              ) : (
-                <span className="flex-1 text-sm text-ink-300">Fechado</span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <Button size="sm" loading={saving} disabled={loading} onClick={handleSave}>
-        {saving ? "Salvando..." : "Salvar horários"}
-      </Button>
+      {loading ? (
+        <div className="space-y-2.5">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {WEEKDAY_LABEL.map((label, i) => {
+            const d = days[i];
+            return (
+              <div key={label} className="flex items-center gap-3">
+                <Switch checked={d.open} onChange={(v) => updateDay(i, { open: v })} label={label} />
+                <span className="w-16 shrink-0 text-sm text-ink-700">{label.slice(0, 3)}</span>
+                {d.open ? (
+                  <div className="flex flex-1 items-center gap-1.5">
+                    <input
+                      type="time"
+                      value={d.start}
+                      onChange={(e) => updateDay(i, { start: e.target.value })}
+                      className="w-full rounded border border-ink-200 bg-surface px-2 py-1.5 text-sm text-ink-800 outline-none focus:border-ink-800"
+                    />
+                    <span className="text-ink-300">–</span>
+                    <input
+                      type="time"
+                      value={d.end}
+                      onChange={(e) => updateDay(i, { end: e.target.value })}
+                      className="w-full rounded border border-ink-200 bg-surface px-2 py-1.5 text-sm text-ink-800 outline-none focus:border-ink-800"
+                    />
+                  </div>
+                ) : (
+                  <span className="flex-1 text-sm text-ink-300">Fechado</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

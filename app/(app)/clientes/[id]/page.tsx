@@ -66,7 +66,7 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
   // timeline simplesmente não mostra pagamentos, sem erro (igual já era).
   const { data: payments } = await supabase
     .from("payments")
-    .select("id, created_at, amount, paid_amount, status, method")
+    .select("id, created_at, amount, paid_amount, status, method, appointment_id")
     .eq("client_id", id)
     .order("created_at", { ascending: false });
 
@@ -140,17 +140,33 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
         href: `/agenda/${a.id}`,
       };
     }),
-    ...(payments ?? []).map((p): TimelineEntry => ({
-      key: `pay-${p.id}`,
-      date: p.created_at,
-      kind: "pagamento",
-      title: `Pagamento · ${p.method}`,
-      subtitle: new Date(p.created_at).toLocaleDateString("pt-BR", { timeZone: TZ }),
-      paymentLabel: p.status === "pago" ? "Pago" : p.status === "parcial" ? "Parcial" : "Pendente",
-      paymentTone: p.status === "pago" ? "success" : p.status === "parcial" ? "warning" : "neutral",
-      amountLabel: formatMoney(p.amount),
-    })),
+    // Pagamento vinculado visualmente ao atendimento que o gerou: a linha
+    // mostra "ref. atendimento de <data> — <serviço>" e abre o atendimento.
+    ...(payments ?? []).map((p): TimelineEntry => {
+      const appt = (appointments ?? []).find((a) => a.id === p.appointment_id);
+      const ref = appt
+        ? `ref. atendimento de ${new Date(appt.scheduled_start).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: TZ })} — ${servicesOf(appt)}`
+        : new Date(p.created_at).toLocaleDateString("pt-BR", { timeZone: TZ });
+      return {
+        key: `pay-${p.id}`,
+        date: p.created_at,
+        kind: "pagamento",
+        title: `Pagamento · ${p.method}`,
+        subtitle: ref,
+        paymentLabel: p.status === "pago" ? "Pago" : p.status === "parcial" ? "Parcial" : "Pendente",
+        paymentTone: p.status === "pago" ? "success" : p.status === "parcial" ? "warning" : "neutral",
+        amountLabel: formatMoney(p.amount),
+        href: appt ? `/agenda/${appt.id}` : undefined,
+      };
+    }),
   ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+  // O retorno estimado já passou? (data em Brasília; sem histórico suficiente
+  // não há estimativa, então não há o que vencer.)
+  const todayBR = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
+  const nextOverdue =
+    relationship.nextEstimatedDate !== null &&
+    relationship.nextEstimatedDate.toLocaleDateString("en-CA", { timeZone: TZ }) < todayBR;
 
   return (
     <div className="space-y-5 pb-4">
@@ -178,7 +194,7 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
             <Link href={`/agenda/novo?cliente=${id}`}>
               <Button size="sm">
                 <CalendarPlus className="size-4" />
-                Novo atendimento
+                Novo agendamento
               </Button>
             </Link>
           )}
@@ -268,14 +284,23 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
                       <span className="flex items-center gap-1.5 text-ink-400">
                         <Repeat className="size-3.5" /> Frequência média
                       </span>
-                      <span className="font-semibold text-ink-800">a cada {relationship.avgIntervalDays} dias</span>
+                      <span className="font-semibold text-ink-800">{`a cada ${relationship.avgIntervalDays} dias`}</span>
                     </div>
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-ink-400">Próximo retorno (estimado)</span>
-                      <span className="font-semibold text-ink-800">
+                      <span className={`font-semibold ${nextOverdue ? "text-warning" : "text-ink-800"}`}>
                         {relationship.nextEstimatedDate!.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: TZ })}
                       </span>
                     </div>
+                    {nextOverdue && !relationship.isOverdue && (
+                      <div className="flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
+                        <AlertCircle className="size-3.5 shrink-0" />
+                        <span className="flex-1">O retorno estimado já passou.</span>
+                        <Link href={`/agenda/novo?cliente=${id}`} className="shrink-0 font-semibold underline">
+                          Agendar retorno
+                        </Link>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <p className="text-xs text-ink-300">Ainda não há histórico suficiente para estimar a frequência dela.</p>
@@ -283,7 +308,10 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
                 {relationship.isOverdue && (
                   <div className="flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
                     <AlertCircle className="size-3.5 shrink-0" />
-                    Fora do padrão dela — pode ser um bom momento pra retomar contato.
+                    <span className="flex-1">Fora do padrão dela — pode ser um bom momento pra retomar contato.</span>
+                    <Link href={`/agenda/novo?cliente=${id}`} className="shrink-0 font-semibold underline">
+                      Agendar retorno
+                    </Link>
                   </div>
                 )}
               </>

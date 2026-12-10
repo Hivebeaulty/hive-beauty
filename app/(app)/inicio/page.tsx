@@ -19,6 +19,7 @@ import { Stat } from "@/components/ui/stat";
 import { TodaySummary } from "@/components/dashboard/today-summary";
 import { UPCOMING_STATUSES, upcomingWindow } from "@/lib/hive/dashboard";
 import { FORECAST_STATUSES, forecastFor, forecastRanges, forecastWindow, type Forecast, type ForecastRow } from "@/lib/hive/forecast";
+import { pendingReference } from "@/lib/hive/finance";
 import { CalendarPlus, UserPlus, CalendarX, Sparkles, ArrowRight } from "lucide-react";
 
 type PeriodIndicators = {
@@ -47,7 +48,10 @@ type PendingPayment = {
   description: string | null;
   amount: number;
   paid_amount: number | null;
+  created_at: string;
+  appointment_id: string | null;
   clients: { name: string } | null;
+  appointments: { scheduled_start: string; services: { name: string } | { name: string }[] | null } | null;
 };
 
 function startOfDay(d: Date) {
@@ -70,6 +74,7 @@ type InicioSnapshot = {
   activeClients: number;
   upcomingCount: number;
   overdueCount: number;
+  overdueClients: { id: string; name: string }[];
   birthdaysWeekCount: number;
   forecast: { hoje: Forecast; semana: Forecast; mes: Forecast } | null;
 };
@@ -91,6 +96,7 @@ export default function InicioPage() {
   const [activeClients, setActiveClients] = useState<number>(cached?.activeClients ?? 0);
   const [upcomingCount, setUpcomingCount] = useState(cached?.upcomingCount ?? 0);
   const [overdueCount, setOverdueCount] = useState(cached?.overdueCount ?? 0);
+  const [overdueClients, setOverdueClients] = useState<{ id: string; name: string }[]>(cached?.overdueClients ?? []);
   const [birthdaysWeekCount, setBirthdaysWeekCount] = useState(cached?.birthdaysWeekCount ?? 0);
   const [forecast, setForecast] = useState<InicioSnapshot["forecast"]>(cached?.forecast ?? null);
 
@@ -142,7 +148,7 @@ export default function InicioPage() {
         .order("scheduled_start"),
       supabase
         .from("payments")
-        .select("id, description, amount, paid_amount, clients(name)")
+        .select("id, description, amount, paid_amount, created_at, appointment_id, clients(name), appointments(scheduled_start, services(name))")
         .eq("company_id", companyId)
         .in("status", ["pendente", "parcial"])
         .order("created_at", { ascending: false })
@@ -155,7 +161,7 @@ export default function InicioPage() {
         .gte("last_visit_at", activeSinceStr),
       // Relacionamento — mesma lógica pura usada em Clientes (nenhuma regra
       // nova inventada aqui, só reaproveitada).
-      supabase.from("clients").select("id, birth_date").eq("company_id", companyId).is("archived_at", null),
+      supabase.from("clients").select("id, name, birth_date").eq("company_id", companyId).is("archived_at", null),
       supabase.from("appointments").select("client_id, scheduled_start").eq("company_id", companyId).eq("status", "concluido"),
       // Próximos atendimentos: agendados/confirmados, de agora até 7 dias
       // (regra em lib/hive/dashboard.ts). Contagem feita no banco.
@@ -190,9 +196,13 @@ export default function InicioPage() {
     }
     let overdue = 0;
     let birthdaysWeek = 0;
+    const overdueList: { id: string; name: string }[] = [];
     for (const c of clientsForRelationship ?? []) {
       const rel = computeClientRelationship(visitsByClient.get(c.id) ?? []);
-      if (rel.isOverdue && rel.visitCount > 0) overdue += 1;
+      if (rel.isOverdue && rel.visitCount > 0) {
+        overdue += 1;
+        overdueList.push({ id: c.id, name: (c as { name: string }).name });
+      }
       const days = daysUntilNextBirthday(c.birth_date);
       if (days !== null && days <= 7) birthdaysWeek += 1;
     }
@@ -215,6 +225,7 @@ export default function InicioPage() {
       activeClients: activeCount ?? 0,
       upcomingCount: upcomingTotal ?? 0,
       overdueCount: overdue,
+      overdueClients: overdueList,
       birthdaysWeekCount: birthdaysWeek,
     };
     setForecast(snap.forecast);
@@ -226,6 +237,7 @@ export default function InicioPage() {
     setActiveClients(snap.activeClients);
     setUpcomingCount(snap.upcomingCount);
     setOverdueCount(snap.overdueCount);
+    setOverdueClients(snap.overdueClients);
     setBirthdaysWeekCount(snap.birthdaysWeekCount);
     writeScreenCache(cacheKey, snap);
 
@@ -260,7 +272,7 @@ export default function InicioPage() {
         <Link href="/agenda/novo">
           <Button size="sm">
             <CalendarPlus className="size-4" />
-            Novo atendimento
+            Novo agendamento
           </Button>
         </Link>
         <Link href="/clientes/novo">
@@ -408,18 +420,26 @@ export default function InicioPage() {
             </Link>
           </div>
           <div className="space-y-1">
-            {pending.map((p) => (
-              <Link
-                key={p.id}
-                href={`/financeiro/receitas/${p.id}`}
-                className="flex items-center justify-between rounded-md py-2 transition-colors hover:bg-ink-50"
-              >
-                <p className="text-sm font-medium text-ink-800">{p.clients?.name ?? p.description ?? "Recebimento"}</p>
-                <span className="text-sm font-semibold text-warning">
-                  {formatMoney(Number(p.amount) - Number(p.paid_amount ?? 0))}
-                </span>
-              </Link>
-            ))}
+            {pending.map((p) => {
+              const ref = pendingReference(p);
+              return (
+                <Link
+                  key={p.id}
+                  href={`/financeiro/receitas/${p.id}`}
+                  className="flex items-center justify-between gap-3 rounded-md py-2 transition-colors hover:bg-ink-50"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-ink-800">{p.clients?.name ?? p.description ?? "Recebimento"}</span>
+                    <span className="block truncate text-xs text-ink-400">
+                      {ref.date} · {ref.origin}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-sm font-semibold text-warning">
+                    {formatMoney(Number(p.amount) - Number(p.paid_amount ?? 0))}
+                  </span>
+                </Link>
+              );
+            })}
           </div>
         </Card>
       )}
@@ -428,11 +448,31 @@ export default function InicioPage() {
       {!loading && (overdueCount > 0 || birthdaysWeekCount > 0) && (
         <Card>
           <h2 className="mb-4 text-sm font-semibold text-ink-700">Relacionamento</h2>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-4">
             {overdueCount > 0 && (
-              <Link href="/clientes?segmento=sumidas" className="block rounded-md transition-colors hover:bg-sand/60">
-                <Stat size="sm" value={overdueCount} label="sem retorno recente" valueClassName="text-wine-500" />
-              </Link>
+              <div>
+                <p className="text-sm text-ink-700">
+                  <span className="font-semibold text-wine-500">{overdueCount}</span> sem retorno recente
+                </p>
+                <div className="mt-1.5 space-y-1">
+                  {overdueClients.slice(0, 3).map((c) => (
+                    <Link
+                      key={c.id}
+                      href={`/clientes/${c.id}`}
+                      className="flex items-center justify-between gap-2 rounded-md py-1 text-sm text-ink-700 hover:bg-sand/60"
+                    >
+                      <span className="truncate font-medium">{c.name}</span>
+                      <span className="shrink-0 text-xs font-medium text-ink-500">Ver ficha</span>
+                    </Link>
+                  ))}
+                  {overdueClients.length > 3 && (
+                    <p className="text-xs text-ink-400">e mais {overdueClients.length - 3}...</p>
+                  )}
+                </div>
+                <Link href="/clientes?segmento=sumidas" className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-ink-500 hover:text-ink-800">
+                  Ver todas as sumidas <ArrowRight className="size-3.5" />
+                </Link>
+              </div>
             )}
             {birthdaysWeekCount > 0 && (
               <Link href="/clientes?segmento=aniversariantes" className="block rounded-md transition-colors hover:bg-sand/60">

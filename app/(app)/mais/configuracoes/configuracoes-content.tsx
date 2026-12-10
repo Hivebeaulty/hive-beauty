@@ -13,48 +13,56 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { BrandIcon } from "@/components/ui/brand-illustration";
 import { AppearanceCard } from "@/components/settings/appearance-card";
 
+import { SettingsSaveProvider, SettingsSaveButton } from "@/components/settings/settings-save";
+
 export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
   const { companyId, memberId } = useCompany();
 
   return (
-    <div className="space-y-5 pb-4">
-      <Link href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
-        <ChevronLeft className="size-4" />
-        Mais
-      </Link>
+    <SettingsSaveProvider>
+      <div className="space-y-5 pb-4">
+        <Link href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
+          <ChevronLeft className="size-4" />
+          Mais
+        </Link>
 
-      <h1 className="page-title">Configurações</h1>
+        <h1 className="page-title">Configurações</h1>
 
-      <AppearanceCard />
+        <AppearanceCard />
 
-      <ProfileNameCard />
+        <ProfileNameCard />
 
-      {/* Aviso no celular antes do atendimento: pessoal, vale para qualquer papel (0048) */}
-      <PushAlertsCard />
+        {/* Aviso no celular antes do atendimento: pessoal, vale para qualquer papel (0048) */}
+        <PushAlertsCard />
 
-      {/* Mais de uma cliente no mesmo horário: pessoal, desligado por padrão (0053) */}
-      <SimultaneousCard />
+        {/* Mais de uma cliente no mesmo horário: pessoal, desligado por padrão (0053) */}
+        <SimultaneousCard />
 
-      {/* WhatsApp: todas veem o status; conectar e desconectar só a administração */}
-      <Link href="/mais/configuracoes/whatsapp">
-        <Card interactive className="flex items-center gap-3">
-          <BrandIcon name="whatsapp" className="text-ink-700" />
-          <div className="flex-1">
-            <p className="font-semibold text-ink-800">WhatsApp</p>
-            <p className="text-sm text-ink-400">
-              {isAdmin ? "Conecte o número de WhatsApp da empresa." : "Veja se o WhatsApp da empresa está conectado."}
-            </p>
-          </div>
-          <ChevronRight className="size-4 shrink-0 text-ink-300" />
-        </Card>
-      </Link>
-      {isAdmin && (
-        <>
-          <CompanyNameCard companyId={companyId} />
-          <BusinessHoursCard companyId={companyId} />
-          <TeamCard companyId={companyId} currentMemberId={memberId} />
-        </>
-      )}
-    </div>
+        {/* WhatsApp: todas veem o status; conectar e desconectar só a administração */}
+        <Link href="/mais/configuracoes/whatsapp">
+          <Card interactive className="flex items-center gap-3">
+            <BrandIcon name="whatsapp" className="text-ink-700" />
+            <div className="flex-1">
+              <p className="font-semibold text-ink-800">WhatsApp</p>
+              <p className="text-sm text-ink-400">
+                {isAdmin ? "Conecte o número de WhatsApp da empresa." : "Veja se o WhatsApp da empresa está conectado."}
+              </p>
+            </div>
+            <ChevronRight className="size-4 shrink-0 text-ink-300" />
+          </Card>
+        </Link>
+        {isAdmin && (
+          <>
+            <CompanyNameCard companyId={companyId} />
+            <BusinessHoursCard companyId={companyId} />
+            <TeamCard companyId={companyId} currentMemberId={memberId} />
+          </>
+        )}
+
+        {/* Um botão Salvar único para as seções editáveis (nome, empresa,
+            horários) — cada seção registra o próprio salvamento no provider. */}
+        <SettingsSaveButton />
+      </div>
+    </SettingsSaveProvider>
   );
 }

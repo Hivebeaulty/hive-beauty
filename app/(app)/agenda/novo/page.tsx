@@ -27,7 +27,8 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import { Clock, AlertTriangle, CheckCircle2, MessageCircle, Info } from "lucide-react";
+import { Clock, AlertTriangle, CheckCircle2, MessageCircle, Info, ChevronLeft } from "lucide-react";
+import { parseBrazilPhone, formatBrazilPhone } from "@/lib/hive/phone";
 import { useToast } from "@/components/ui/toast";
 
 type ClientOption = { id: string; name: string; phone: string | null; phone_normalized: string | null };
@@ -56,13 +57,26 @@ export default function NovoAgendamentoPage() {
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [services, setServices] = useState<ServiceOption[]>([]);
   const [professionals, setProfessionals] = useState<Professional[]>([]);
+  // Carregamento dos selects: enquanto não chegam, "Carregando..." — nunca o
+  // estado vazio falso ("Nenhuma cliente cadastrada ainda" com clientes no banco).
+  const [clientsLoaded, setClientsLoaded] = useState(false);
+  const [servicesLoaded, setServicesLoaded] = useState(false);
+  // Cadastro rápido de cliente dentro do formulário (nome + telefone).
+  const [showQuickClient, setShowQuickClient] = useState(false);
+  const [quickName, setQuickName] = useState("");
+  const [quickPhone, setQuickPhone] = useState("");
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
 
   const [clientId, setClientId] = useState(searchParams.get("cliente") || "");
   const [serviceId, setServiceId] = useState("");
   const [professionalId, setProfessionalId] = useState("");
   const [date, setDate] = useState(searchParams.get("data") || format(new Date(), "yyyy-MM-dd"));
-  const [time, setTime] = useState("");
-  const [duration, setDuration] = useState(60);
+  // Horário pré-preenchido pelo "clicar para criar" da Agenda (?hora=HH:MM).
+  const [time, setTime] = useState(searchParams.get("hora") || "");
+  // Duração neutra até escolher o serviço: 0 = "ainda não sei" (o campo fica
+  // vazio, sem fingir que 60 min é a duração do serviço).
+  const [duration, setDuration] = useState(0);
   const [price, setPrice] = useState(0);
   // Serviços adicionais (0033): valor e duração do atendimento = soma
   const [extras, setExtras] = useState<ExtraItem[]>([]);
@@ -92,14 +106,20 @@ export default function NovoAgendamentoPage() {
   useEffect(() => {
     const supabase = createClient();
     // Cliente arquivada não recebe novos atendimentos (o histórico dela segue intacto).
-    supabase.from("clients").select("id, name, phone, phone_normalized").eq("company_id", companyId).is("archived_at", null).order("name").then(({ data }) => setClients(data ?? []));
+    supabase.from("clients").select("id, name, phone, phone_normalized").eq("company_id", companyId).is("archived_at", null).order("name").then(({ data }) => {
+      setClients(data ?? []);
+      setClientsLoaded(true);
+    });
     supabase
       .from("services")
       .select("id, name, duration_minutes, price")
       .eq("company_id", companyId)
       .eq("active", true)
       .order("name")
-      .then(({ data }) => setServices((data as ServiceOption[]) ?? []));
+      .then(({ data }) => {
+        setServices((data as ServiceOption[]) ?? []);
+        setServicesLoaded(true);
+      });
     getActiveProfessionals(supabase, companyId).then((list) => {
       setProfessionals(list);
       // Uma só profissional ativa -> seleciona sozinha, sem criar etapa no
@@ -147,6 +167,46 @@ export default function NovoAgendamentoPage() {
       setDuration(svc.duration_minutes);
       setPrice(Number(svc.price));
     }
+  }
+
+  // Cadastro rápido de cliente sem sair do formulário: nome + telefone.
+  // Mesmo payload do formulário completo (ClienteForm) — sem verificação de
+  // duplicidade aqui; o cadastro completo continua cuidando disso.
+  async function saveQuickClient() {
+    const name = quickName.trim();
+    if (!name) {
+      setQuickError("Informe o nome da cliente.");
+      return;
+    }
+    const phoneValue = quickPhone.trim();
+    const parsed = phoneValue ? parseBrazilPhone(phoneValue) : null;
+    if (parsed && !parsed.ok) {
+      setQuickError(parsed.message);
+      return;
+    }
+    setQuickSaving(true);
+    setQuickError(null);
+    const { data, error } = await createClient()
+      .from("clients")
+      .insert({
+        company_id: companyId,
+        name,
+        phone: phoneValue ? (parsed?.ok ? formatBrazilPhone(phoneValue) : phoneValue) : null,
+      })
+      .select("id, name, phone, phone_normalized")
+      .single();
+    setQuickSaving(false);
+    if (error || !data) {
+      setQuickError("Não foi possível cadastrar a cliente. Tente novamente.");
+      return;
+    }
+    const created = data as ClientOption;
+    setClients((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")));
+    setClientId(created.id);
+    setShowQuickClient(false);
+    setQuickName("");
+    setQuickPhone("");
+    toast.success("Cliente cadastrada.");
   }
 
   // Recalcula horários disponíveis sempre que profissional/data/duração
@@ -449,7 +509,12 @@ export default function NovoAgendamentoPage() {
 
   return (
     <div className="space-y-5 pb-4">
-      <h1 className="page-title">Novo atendimento</h1>
+      <Link href="/agenda" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
+        <ChevronLeft className="size-4" />
+        Agenda
+      </Link>
+
+      <h1 className="page-title">Novo agendamento</h1>
 
       {hoursConfigured === false && (
         <div className="flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm text-ink-700">
@@ -472,13 +537,47 @@ export default function NovoAgendamentoPage() {
             </option>
           ))}
         </Select>
-        {clients.length === 0 && (
+        {!clientsLoaded ? (
+          <p className="-mt-2 text-xs text-ink-400">Carregando clientes...</p>
+        ) : showQuickClient ? (
+          <div className="space-y-3 rounded-lg border border-ink-100 bg-sand/60 p-3">
+            <p className="text-sm font-semibold text-ink-800">Nova cliente</p>
+            <Input label="Nome" required value={quickName} onChange={(e) => setQuickName(e.target.value)} />
+            <Input
+              label="Telefone (WhatsApp)"
+              type="tel"
+              inputMode="tel"
+              value={quickPhone}
+              onChange={(e) => {
+                setQuickPhone(e.target.value);
+                setQuickError(null);
+              }}
+              placeholder="(11) 99999-0000"
+            />
+            {quickError && <p className="text-sm text-danger">{quickError}</p>}
+            <div className="flex gap-2">
+              <Button type="button" size="sm" loading={quickSaving} onClick={saveQuickClient}>
+                {quickSaving ? "Salvando..." : "Salvar cliente"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setShowQuickClient(false);
+                  setQuickError(null);
+                }}
+              >
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        ) : (
           <p className="-mt-2 text-xs text-ink-400">
-            Nenhuma cliente cadastrada ainda —{" "}
-            <a href="/clientes/novo" className="font-semibold text-ink-700">
-              cadastre uma primeiro
-            </a>
-            .
+            <button type="button" onClick={() => setShowQuickClient(true)} className="font-semibold text-ink-700 underline">
+              Cadastrar nova cliente
+            </button>
+            {clients.length === 0 && " — nenhuma cliente cadastrada ainda"}
           </p>
         )}
 
@@ -492,14 +591,18 @@ export default function NovoAgendamentoPage() {
             </option>
           ))}
         </Select>
-        {services.length === 0 && (
-          <p className="-mt-2 text-xs text-ink-400">
-            Nenhum serviço ativo —{" "}
-            <a href="/mais/servicos/novo" className="font-semibold text-ink-700">
-              cadastre um primeiro
-            </a>
-            .
-          </p>
+        {!servicesLoaded ? (
+          <p className="-mt-2 text-xs text-ink-400">Carregando serviços...</p>
+        ) : (
+          services.length === 0 && (
+            <p className="-mt-2 text-xs text-ink-400">
+              Nenhum serviço ativo —{" "}
+              <a href="/mais/servicos/novo" className="font-semibold text-ink-700">
+                cadastre um primeiro
+              </a>
+              .
+            </p>
+          )
         )}
 
         {/* Só aparece com 2+ profissionais ativas — com uma só, não criamos
@@ -526,7 +629,14 @@ export default function NovoAgendamentoPage() {
             max={retro ? format(new Date(), "yyyy-MM-dd") : undefined}
             onChange={(e) => setDate(e.target.value)}
           />
-          <NumberInput integer label="Duração (min)" required value={duration} onChange={setDuration} />
+          <NumberInput
+            integer
+            label="Duração (min)"
+            required
+            value={duration}
+            onChange={setDuration}
+            hint={serviceId ? undefined : "Vem do serviço escolhido."}
+          />
         </div>
 
         {canManageConcluded(role) && (
@@ -560,8 +670,13 @@ export default function NovoAgendamentoPage() {
             <Clock className="size-3.5" />
             Horário
           </label>
-          {!professionalId ? (
+          {/* A dica da profissional só existe quando existe o campo de
+              profissional no formulário (2+ ativas). Com uma só, ela já vem
+              selecionada e não há o que escolher. */}
+          {professionals.length > 1 && !professionalId ? (
             <p className="text-sm text-ink-400">Escolha a profissional para ver os horários livres.</p>
+          ) : !serviceId ? (
+            <p className="text-sm text-ink-400">Escolha um serviço para ver os horários livres.</p>
           ) : slotsLoading ? (
             <p className="text-sm text-ink-400">Calculando horários livres...</p>
           ) : slots.length === 0 ? (
@@ -636,9 +751,14 @@ export default function NovoAgendamentoPage() {
 
         {error && <p className="text-sm text-danger">{error}</p>}
 
-        <Button type="submit" loading={saving} className="w-full">
-          {saving ? "Salvando..." : "Criar agendamento"}
-        </Button>
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" onClick={() => router.push("/agenda")}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={saving} className="flex-1">
+            {saving ? "Salvando..." : "Criar agendamento"}
+          </Button>
+        </div>
       </form>
 
       <SimultaneousDialog

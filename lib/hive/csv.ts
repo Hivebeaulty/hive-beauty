@@ -94,3 +94,14 @@ function normalizeBirthDate(raw: string | undefined): string | null {
   if (br) return `${br[3]}-${br[2].padStart(2, "0")}-${br[1].padStart(2, "0")}`;
   return null;
 }
+
+// Gera CSV (RFC 4180 básico) a partir de linhas — o inverso do parseCSV,
+// usado pela exportação de Relatórios (A6). Campos com vírgula, aspas ou
+// quebra de linha vão entre aspas, com aspas duplicadas.
+export function toCSV(rows: (string | number | null | undefined)[][]): string {
+  const esc = (v: string | number | null | undefined) => {
+    const s = v === null || v === undefined ? "" : String(v);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return rows.map((r) => r.map(esc).join(",")).join("\r\n") + "\r\n";
+}
