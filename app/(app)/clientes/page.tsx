@@ -185,7 +185,9 @@ export default function ClientesPage() {
       </div>
 
       <div className="space-y-2">
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        {/* Filtros quebram em duas linhas em vez de rolar na horizontal: nenhum
+            chip some cortado na borda da tela. */}
+        <div className="flex flex-wrap gap-1.5">
           {SEGMENT_OPTIONS.map((s) => (
             <button
               key={s.value}

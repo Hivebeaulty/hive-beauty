@@ -1,9 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
-import { isSameDay, type Professional } from "@/lib/hive/schedule";
+import {
+  isSameDay,
+  resolveBusinessWindows,
+  closedIntervals,
+  isOpenAt,
+  roundToQuarterHour,
+  minutesToTime,
+  type BusinessHourRow,
+  type Professional,
+} from "@/lib/hive/schedule";
 import { formatDuration } from "@/lib/hive/format";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { BLOCK_TONE, HIDDEN_STATUSES } from "./day-timeline";
@@ -78,6 +88,8 @@ export function WeekView({
   showProfessional,
   onSelectDay,
   blocks = [],
+  businessHours = [],
+  professionalId = null,
 }: {
   days: Date[];
   appointments: WeekAppointment[];
@@ -86,9 +98,32 @@ export function WeekView({
   onSelectDay: (d: Date) => void;
   /** Bloqueios de horário (folga, almoço...) que podem tocar a semana. */
   blocks?: BlockedTime[];
+  /** Linhas de business_hours da empresa — o que a grade mostra como fechado. */
+  businessHours?: BusinessHourRow[];
+  /** Profissional filtrada (null = todas): resolve o override de horário dela. */
+  professionalId?: string | null;
 }) {
+  const router = useRouter();
   const now = new Date();
   const profName = new Map(professionals.map((p) => [p.id, p.name.split(" ")[0]]));
+
+  // Horário configurado? Sem nenhuma linha em business_hours a grade não finge
+  // saber o que é fechado (é o mesmo "sem horário cadastrado" do novo agendamento).
+  const hasHoursConfigured = businessHours.length > 0;
+  const windowsForDay = (d: Date) =>
+    hasHoursConfigured ? resolveBusinessWindows(businessHours, d.getDay(), professionalId) : [];
+  const dayClosed = (d: Date) => hasHoursConfigured && windowsForDay(d).length === 0;
+
+  // Clicar numa célula vazia abre o novo agendamento naquele dia e horário
+  // (arredondado para o passo de 15 min da grade). Clique em atendimento,
+  // bloqueio ou fora do funcionamento não cria nada.
+  function createAt(d: Date, clientY: number, top: number) {
+    const minutes = rangeStart + Math.max(0, (clientY - top) / PX_PER_MIN);
+    const rounded = roundToQuarterHour(minutes);
+    if (rounded < rangeStart || rounded >= rangeEnd) return;
+    if (hasHoursConfigured && !isOpenAt(windowsForDay(d), rounded)) return;
+    router.push(`/agenda/novo?data=${format(d, "yyyy-MM-dd")}&hora=${minutesToTime(rounded)}`);
+  }
 
   const visible = appointments.filter((a) => !HIDDEN_STATUSES.includes(a.status));
   const hiddenCount = appointments.length - visible.length;
@@ -157,7 +192,7 @@ export function WeekView({
                   </span>
                   <span className="flex items-center gap-0.5 text-[10px] text-ink-300" title={fullDayBlocked ? "Dia bloqueado" : undefined}>
                     {fullDayBlocked && <CalendarOff className="size-2.5" aria-hidden="true" />}
-                    {count > 0 ? `${count} atend.` : fullDayBlocked ? "bloqueado" : "livre"}
+                    {count > 0 ? `${count} atend.` : fullDayBlocked ? "bloqueado" : dayClosed(d) ? "fechado" : "livre"}
                   </span>
                 </button>
               );
@@ -177,10 +212,16 @@ export function WeekView({
             {days.map((d, i) => {
               const isToday = isSameDay(d, now);
               const placed = layoutOverlaps(byDay.get(localDayKey(d)) ?? []);
+              // Trechos fora do funcionamento aparecem como fechado, nunca como "livre".
+              const closed = hasHoursConfigured ? closedIntervals(windowsForDay(d), rangeStart, rangeEnd) : [];
               return (
                 <div
                   key={i}
-                  className={cn("relative border-l border-ink-100", isToday && "bg-ink-50/60")}
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest("a, button")) return;
+                    createAt(d, e.clientY, (e.currentTarget as HTMLElement).getBoundingClientRect().top);
+                  }}
+                  className={cn("relative cursor-pointer border-l border-ink-100", isToday && "bg-ink-50/60")}
                   style={{ height: totalMin * PX_PER_MIN }}
                 >
                   {hourMarks.map((m) => (
@@ -189,6 +230,25 @@ export function WeekView({
                       className="absolute inset-x-0 border-t border-ink-100"
                       style={{ top: (m - rangeStart) * PX_PER_MIN }}
                     />
+                  ))}
+
+                  {closed.map((c, j) => (
+                    <div
+                      key={`fechado-${j}`}
+                      title="Fora do horário de funcionamento"
+                      aria-label="Fechado"
+                      className="pointer-events-none absolute inset-x-px z-[5] overflow-hidden rounded bg-ink-100/70 px-1.5 py-0.5"
+                      style={{
+                        top: (c.start - rangeStart) * PX_PER_MIN,
+                        height: (c.end - c.start) * PX_PER_MIN,
+                        backgroundImage:
+                          "repeating-linear-gradient(135deg, transparent 0 6px, rgb(var(--c-ink-300) / 0.28) 6px 7px)",
+                      }}
+                    >
+                      {(c.end - c.start) * PX_PER_MIN > 22 && (
+                        <p className="text-[11px] font-semibold leading-tight text-ink-400">Fechado</p>
+                      )}
+                    </div>
                   ))}
 
                   {isToday && nowMin >= rangeStart && nowMin <= rangeEnd && (
@@ -311,7 +371,7 @@ export function WeekView({
                   </span>
                 </span>
                 <span className="text-xs text-ink-400">
-                  {list.length > 0 ? `${list.length} atendimento${list.length > 1 ? "s" : ""}` : ""}
+                  {list.length > 0 ? `${list.length} atendimento${list.length > 1 ? "s" : ""}` : dayClosed(d) ? "Fechado" : ""}
                 </span>
               </button>
 
@@ -339,7 +399,11 @@ export function WeekView({
                 </div>
               )}
 
-              {list.length === 0 && fullDayBlocked ? null : list.length === 0 ? (
+              {list.length === 0 && fullDayBlocked ? null : list.length === 0 && dayClosed(d) ? (
+                <div className="flex items-center justify-between rounded-lg border border-dashed border-ink-200 px-3 py-2.5">
+                  <span className="text-sm text-ink-300">Fechado</span>
+                </div>
+              ) : list.length === 0 ? (
                 <div className="flex items-center justify-between rounded-lg border border-dashed border-ink-200 px-3 py-2.5">
                   <span className="text-sm text-ink-300">Sem atendimentos</span>
                   <Link

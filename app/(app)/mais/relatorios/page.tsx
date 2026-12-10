@@ -8,9 +8,12 @@ import { getPeriodRange, periodBoundsISO, PERIOD_LABEL, type Period } from "@/li
 import { buildRankings, type ClientRank, type RankingRow, type ServiceRank } from "@/lib/hive/rankings";
 import { Rankings } from "@/components/reports/rankings";
 import { formatMoney } from "@/lib/hive/format";
+import { splitPendingByPeriod } from "@/lib/hive/finance";
+import { toCSV } from "@/lib/hive/csv";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Download } from "lucide-react";
 
 // Nomes de coluna EXATAMENTE como a RPC get_period_indicators devolve
 // (migration 0006): faturado = total cobrado no período; recebido = o que já
@@ -36,7 +39,7 @@ const CARDS: { key: keyof Indicators; label: string; money?: boolean }[] = [
   { key: "recebido", label: "Recebido", money: true },
   { key: "despesas", label: "Despesas", money: true },
   { key: "resultado_caixa", label: "Resultado (recebido − despesas)", money: true },
-  { key: "pendente", label: "Valores pendentes", money: true },
+  { key: "pendente", label: "Valores pendentes (no período)", money: true },
   { key: "cancelamentos", label: "Cancelamentos" },
   { key: "faltas", label: "Faltas" },
   { key: "clientes_novas", label: "Clientes novas" },
@@ -51,6 +54,8 @@ export default function RelatoriosPage() {
   const [data, setData] = useState<Indicators | null>(null);
   const [loading, setLoading] = useState(true);
   const [ranks, setRanks] = useState<{ services: ServiceRank[]; clients: ClientRank[] } | null>(null);
+  // Pendente separado dentro/fora do período (A1): a RPC devolve o total.
+  const [pendingSplit, setPendingSplit] = useState({ inPeriod: 0, outOfPeriod: 0 });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,6 +67,20 @@ export default function RelatoriosPage() {
       p_end: end,
     });
     setData((rows as unknown as Indicators[])?.[0] ?? null);
+
+    const { data: pend } = await supabase
+      .from("payments")
+      .select("created_at, amount, paid_amount")
+      .eq("company_id", companyId)
+      .in("status", ["pendente", "parcial"])
+      .limit(1000);
+    setPendingSplit(
+      splitPendingByPeriod(
+        (pend as unknown as { created_at: string; amount: number; paid_amount: number | null }[]) ?? [],
+        start,
+        end
+      )
+    );
 
     // Rankings: atendimentos concluídos do período (mesma consulta do Financeiro),
     // lidos em páginas de 1000 para não cortar períodos longos.
@@ -89,6 +108,46 @@ export default function RelatoriosPage() {
     load();
   }, [load]);
 
+  // Exportação em CSV (A6): gerada no cliente a partir dos dados já carregados
+  // na tela (indicadores + rankings). Nada de nova consulta.
+  function exportCSV() {
+    if (!data || !ranks) return;
+    const { start, end } = getPeriodRange(period);
+    const money = (v: number) => Number(v).toFixed(2);
+    const lines: (string | number)[][] = [
+      ["Relatório Sócia", PERIOD_LABEL[period]],
+      ["Período", `${start} a ${end}`],
+      [],
+      ["Indicador", "Valor"],
+      ...CARDS.map((c) => [
+        c.label,
+        c.key === "pendente"
+          ? money(pendingSplit.inPeriod)
+          : c.money
+            ? money(Number(data[c.key]))
+            : Number(data[c.key]),
+      ]),
+      ...(pendingSplit.outOfPeriod > 0
+        ? [["Valores pendentes de outros períodos", money(pendingSplit.outOfPeriod)]]
+        : []),
+      [],
+      ["Serviço", "Atendimentos", "Faturamento (R$)"],
+      ...ranks.services.map((s) => [s.name, s.count, money(s.revenue)]),
+      [],
+      ["Cliente", "Atendimentos", "Total (R$)"],
+      ...ranks.clients.map((c) => [c.name, c.visits, money(c.revenue)]),
+    ];
+    const blob = new Blob([toCSV(lines)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `relatorio-socia-${start}-a-${end}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-5 pb-4">
       <Link href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
@@ -98,35 +157,55 @@ export default function RelatoriosPage() {
 
       <h1 className="page-title">Relatórios</h1>
 
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {PERIOD_OPTIONS.map((p) => (
-          <button
-            key={p}
-            onClick={() => setPeriod(p)}
-            className={cn(
-              "shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors",
-              period === p ? "bg-ink-800 text-cream" : "bg-ink-50 text-ink-600 hover:bg-ink-100"
-            )}
-          >
-            {PERIOD_LABEL[p]}
-          </button>
-        ))}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {PERIOD_OPTIONS.map((p) => (
+            <button
+              key={p}
+              onClick={() => setPeriod(p)}
+              className={cn(
+                "shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors",
+                period === p ? "bg-ink-800 text-cream" : "bg-ink-50 text-ink-600 hover:bg-ink-100"
+              )}
+            >
+              {PERIOD_LABEL[p]}
+            </button>
+          ))}
+        </div>
+        <Button variant="secondary" size="sm" onClick={exportCSV} disabled={loading || !data} className="shrink-0">
+          <Download className="size-4" />
+          Exportar CSV
+        </Button>
       </div>
 
       {loading ? (
         <p className="text-center text-sm text-ink-400">Carregando...</p>
       ) : data ? (
         <div className="grid grid-cols-2 gap-3">
-          {CARDS.map((c) => (
-            <Card key={c.key} padding="sm">
-              <p className="text-xs text-ink-400">{c.label}</p>
-              <p className="text-lg font-semibold text-ink-800">
-                {c.money ? formatMoney(Number(data[c.key])) : Number(data[c.key])}
-              </p>
-            </Card>
-          ))}
+          {CARDS.map((c) => {
+            // Pendente: o valor do período (a RPC devolve o total em aberto).
+            const value = c.key === "pendente" ? pendingSplit.inPeriod : Number(data[c.key]);
+            return (
+              <Card key={c.key} padding="sm">
+                <p className="text-xs text-ink-400">{c.label}</p>
+                <p className="text-lg font-semibold text-ink-800">
+                  {c.money ? formatMoney(value) : value}
+                </p>
+              </Card>
+            );
+          })}
         </div>
       ) : null}
+
+      {!loading && pendingSplit.outOfPeriod > 0 && (
+        <p className="text-xs text-ink-400">
+          Além disso, {formatMoney(pendingSplit.outOfPeriod)} em pendências de outros períodos —{" "}
+          <Link href="/financeiro/receitas?status=pendente" className="font-medium text-ink-600 underline">
+            ver em Financeiro
+          </Link>
+          .
+        </p>
+      )}
 
       {!loading && ranks && (
         <section className="space-y-3">

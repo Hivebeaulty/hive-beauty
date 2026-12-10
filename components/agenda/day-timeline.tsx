@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { format } from "date-fns";
 import type { Professional } from "@/lib/hive/schedule";
+import { minutesToTime, roundToQuarterHour } from "@/lib/hive/schedule";
 import { cn } from "@/lib/utils";
 import { layoutOverlaps } from "@/components/agenda/week-view";
 import { MARK_STEP_MIN, isFullHour, markLabel, timeMarks } from "@/lib/hive/timeline-marks";
@@ -96,6 +99,17 @@ export function DayTimeline({
     return now.toDateString() === date.toDateString();
   })();
   const nowMin = minutesSinceMidnight(new Date().toISOString());
+  const router = useRouter();
+
+  // Clicar numa célula vazia abre o novo agendamento naquele dia e horário
+  // (arredondado para o passo de 15 min da grade). Clique em atendimento ou
+  // bloqueio abre o detalhe dele, não cria nada.
+  function createAt(clientY: number, top: number) {
+    const minutes = start + Math.max(0, (clientY - top) / PX_PER_MIN);
+    const rounded = roundToQuarterHour(minutes);
+    if (rounded < start || rounded >= end) return;
+    router.push(`/agenda/novo?data=${format(date, "yyyy-MM-dd")}&hora=${minutesToTime(rounded)}`);
+  }
 
   return (
     <div>
@@ -121,7 +135,11 @@ export function DayTimeline({
                   <p className="mb-1.5 h-4 truncate text-xs font-semibold text-ink-500">{lane?.name}</p>
                 )}
                 <div
-                  className="relative rounded-md bg-ink-50/40"
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest("a, button")) return;
+                    createAt(e.clientY, (e.currentTarget as HTMLElement).getBoundingClientRect().top);
+                  }}
+                  className="relative cursor-pointer rounded-md bg-ink-50/40"
                   style={{ height: totalMin * PX_PER_MIN }}
                 >
                   {marks.map((m) => (

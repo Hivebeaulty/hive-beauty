@@ -10,15 +10,16 @@ import { readScreenCache, writeScreenCache } from "@/lib/hive/screen-cache";
 import { useCompany } from "@/components/company-provider";
 import {
   getActiveProfessionals,
+  getBusinessHours,
   getWeekDays,
   getMonthGrid,
   isSameDay,
+  type BusinessHourRow,
   type Professional,
 } from "@/lib/hive/schedule";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Card } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DayTimeline, type TimelineAppointment } from "@/components/agenda/day-timeline";
 import { WeekView, localDayKey, type WeekAppointment } from "@/components/agenda/week-view";
@@ -27,7 +28,7 @@ import { FORECAST_STATUSES, agendaPeriod, forecastFor, type AgendaView, type For
 import { formatMoney } from "@/lib/hive/format";
 import { readAgendaState, writeAgendaSearch } from "@/lib/hive/agenda-url";
 import { BLOCK_SELECT, allDayKeys, blocksOnDay, type BlockedTime } from "@/lib/hive/blocked-times";
-import { CalendarOff, CalendarPlus, ChevronLeft, ChevronRight, ChevronDown, CalendarX } from "lucide-react";
+import { CalendarOff, CalendarPlus, ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
 
 type View = AgendaView;
 
@@ -83,6 +84,8 @@ export default function AgendaPage() {
   const [monthByDay, setMonthByDay] = useState<Map<string, { total: number; hasPending: boolean }>>(new Map());
   // Bloqueios de horário (folga, almoço...) que tocam o período exibido.
   const [blocks, setBlocks] = useState<BlockedTime[]>([]);
+  // Horário de funcionamento — a Semana mostra como fechado o que está fora dele.
+  const [businessHours, setBusinessHours] = useState<BusinessHourRow[]>([]);
   // Previsão do período exibido: null = carregando; "erro" = consulta falhou.
   const [forecast, setForecast] = useState<Forecast | "erro" | null>(null);
 
@@ -95,6 +98,11 @@ export default function AgendaPage() {
       // profissional da URL que não existe (mais) na empresa: volta para "Todas"
       setSelectedProfessional((cur) => (cur === "all" || list.some((p) => p.id === cur) ? cur : "all"));
     });
+  }, [companyId]);
+
+  // Horário de funcionamento (só leitura; se falhar, a grade segue sem marcar o fechado).
+  useEffect(() => {
+    getBusinessHours(createClient(), companyId).then(setBusinessHours).catch(() => setBusinessHours([]));
   }, [companyId]);
 
   // Espelha visão, dia e profissional na URL (sem recarregar nem empilhar histórico).
@@ -294,7 +302,7 @@ export default function AgendaPage() {
           <Link href={`/agenda/novo?data=${dateParam}`}>
             <Button size="sm">
               <CalendarPlus className="size-4" />
-              <span className="hidden sm:inline">Novo atendimento</span>
+              <span className="hidden sm:inline">Novo agendamento</span>
               <span className="sm:hidden">Novo</span>
             </Button>
           </Link>
@@ -367,19 +375,18 @@ export default function AgendaPage() {
           </div>
         ) : view === "dia" ? (
           activeDayAppointments.length === 0 && dayBlockCount === 0 ? (
-            <EmptyState
-              art="perfil"
-              icon={CalendarX}
-              title="Nenhum atendimento neste dia"
-              description="Que tal aproveitar para organizar a agenda da semana?"
-              action={
-                <Link href={`/agenda/novo?data=${format(refDate, "yyyy-MM-dd")}`}>
-                  <Button variant="accent" size="sm" className="rounded-full px-5">
-                    Criar agendamento
-                  </Button>
-                </Link>
-              }
-            />
+            // Dia vazio: a grade horária continua na tela, com atalhos por
+            // horário — tocar num horário abre o novo agendamento ali.
+            <div>
+              <p className="mb-3 text-sm text-ink-500">Nenhum atendimento neste dia — toque em um horário para agendar.</p>
+              <DayTimeline
+                date={refDate}
+                appointments={[]}
+                professionals={professionals}
+                laneFilter={selectedProfessional}
+                blocks={[]}
+              />
+            </div>
           ) : (
             <DayTimeline
               date={refDate}
@@ -397,6 +404,8 @@ export default function AgendaPage() {
             showProfessional={selectedProfessional === "all" && professionals.length > 1}
             onSelectDay={selectDay}
             blocks={blocks}
+            businessHours={businessHours}
+            professionalId={selectedProfessional === "all" ? null : selectedProfessional}
           />
         ) : (
           <MonthGrid

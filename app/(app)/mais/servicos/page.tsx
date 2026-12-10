@@ -12,6 +12,9 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonListItem } from "@/components/ui/skeleton";
 import { formatMoney, formatDuration } from "@/lib/hive/format";
+import { getPeriodRange, periodBoundsISO } from "@/lib/hive/period";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
 import { Search, Plus, Scissors, ChevronRight } from "lucide-react";
 
 type Service = {
@@ -28,13 +31,19 @@ const SEM_CATEGORIA = "__none__";
 
 export default function ServicosPage() {
   const { companyId } = useCompany();
+  const toast = useToast();
   const [services, setServices] = useState<Service[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
+  // Desempenho no mês: mesma base do Financeiro ("Por serviço") — atendimentos
+  // concluídos do mês, sem nova consulta de regra (só a leitura que já existe lá).
+  const [performance, setPerformance] = useState<Map<string, { count: number; total: number }>>(new Map());
 
   useEffect(() => {
     const supabase = createClient();
+    const { start, end } = getPeriodRange("mes");
+    const bounds = periodBoundsISO(start, end);
     Promise.all([
       supabase
         .from("services")
@@ -42,12 +51,38 @@ export default function ServicosPage() {
         .eq("company_id", companyId)
         .order("name"),
       supabase.from("service_categories").select("id, name, sort_order").eq("company_id", companyId).order("sort_order"),
-    ]).then(([{ data: s }, { data: c }]) => {
+      supabase
+        .from("appointments")
+        .select("price, service_id")
+        .eq("company_id", companyId)
+        .eq("status", "concluido")
+        .gte("scheduled_start", bounds.from)
+        .lte("scheduled_start", bounds.to),
+    ]).then(([{ data: s }, { data: c }, { data: a }]) => {
       setServices((s as Service[]) ?? []);
       setCategories((c as Category[]) ?? []);
+      const perf = new Map<string, { count: number; total: number }>();
+      for (const row of (a as { price: number; service_id: string }[] | null) ?? []) {
+        const cur = perf.get(row.service_id) ?? { count: 0, total: 0 };
+        cur.count += 1;
+        cur.total += Number(row.price) || 0;
+        perf.set(row.service_id, cur);
+      }
+      setPerformance(perf);
       setLoading(false);
     });
   }, [companyId]);
+
+  // Ativar/desativar direto na lista (otimista; volta atrás se o banco recusar).
+  async function toggleActive(s: Service) {
+    const next = !s.active;
+    setServices((prev) => prev.map((x) => (x.id === s.id ? { ...x, active: next } : x)));
+    const { error } = await createClient().from("services").update({ active: next }).eq("id", s.id);
+    if (error) {
+      setServices((prev) => prev.map((x) => (x.id === s.id ? { ...x, active: s.active } : x)));
+      toast.error("Não foi possível atualizar o serviço. Tente novamente.");
+    }
+  }
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -77,7 +112,7 @@ export default function ServicosPage() {
     <div className="space-y-5 pb-4">
       <PageHeader
         title="Serviços"
-        description="Toque em um serviço para editar ou desativar. O histórico de atendimentos é sempre mantido."
+        description="Toque em um serviço para editar. Use o interruptor para ativar ou desativar. O histórico de atendimentos é sempre mantido."
         actions={
           <Link href="/mais/servicos/novo">
             <Button size="sm">
@@ -125,21 +160,34 @@ export default function ServicosPage() {
             <div key={g.id}>
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">{g.name}</h2>
               <div className="space-y-2">
-                {g.services.map((s) => (
-                  <Link key={s.id} href={`/mais/servicos/${s.id}`}>
-                    <Card interactive padding="sm" className={`flex items-center justify-between gap-3 ${!s.active ? "opacity-60" : ""}`}>
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-ink-800">{s.name}</p>
-                        <p className="text-xs text-ink-400">{formatDuration(s.duration_minutes)}</p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        {!s.active && <Badge tone="muted">Inativo</Badge>}
-                        <span className="font-semibold text-ink-800">{formatMoney(s.price)}</span>
-                        <ChevronRight className="size-4 text-ink-300" aria-label="Editar serviço" />
-                      </div>
+                {g.services.map((s) => {
+                  const perf = performance.get(s.id);
+                  return (
+                    <Card key={s.id} padding="sm" className={`flex items-center justify-between gap-3 ${!s.active ? "opacity-60" : ""}`}>
+                      <Link href={`/mais/servicos/${s.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-ink-800">{s.name}</p>
+                          <p className="truncate text-xs text-ink-400">
+                            {formatDuration(s.duration_minutes)}
+                            {perf
+                              ? ` · ${perf.count} venda${perf.count !== 1 ? "s" : ""} · ${formatMoney(perf.total)} neste mês`
+                              : " · Nenhuma venda neste mês"}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {!s.active && <Badge tone="muted">Inativo</Badge>}
+                          <span className="font-semibold text-ink-800">{formatMoney(s.price)}</span>
+                          <ChevronRight className="size-4 text-ink-300" aria-label="Editar serviço" />
+                        </div>
+                      </Link>
+                      <Switch
+                        checked={s.active}
+                        onChange={() => void toggleActive(s)}
+                        label={`${s.active ? "Desativar" : "Ativar"} o serviço ${s.name}`}
+                      />
                     </Card>
-                  </Link>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}
