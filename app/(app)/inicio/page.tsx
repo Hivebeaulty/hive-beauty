@@ -3,13 +3,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { readScreenCache, writeScreenCache } from "@/lib/hive/screen-cache";
 import Link from "next/link";
-import { subDays, format } from "date-fns";
+import { subDays, format, startOfWeek } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
-import { getPeriodRange, periodBoundsISO } from "@/lib/hive/period";
+import { getPeriodRange, periodBoundsISO, toSaoPauloDate } from "@/lib/hive/period";
 import { formatMoney, greetingForHour } from "@/lib/hive/format";
 import { resolveGreetingName } from "@/lib/hive/display-name";
 import { computeClientRelationship, daysUntilNextBirthday } from "@/lib/hive/relationship";
+import { dateStrOf, isRebookingDue, rebookingDateLabel } from "@/lib/hive/rebooking";
+import { loadWeekGaps } from "@/lib/hive/gaps";
+import { shouldShowMorning } from "@/lib/hive/morning";
+import { MorningSummary } from "@/components/dashboard/morning-summary";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -76,6 +80,10 @@ type InicioSnapshot = {
   overdueCount: number;
   overdueClients: { id: string; name: string }[];
   birthdaysWeekCount: number;
+  pendingCount: number;
+  birthdaysToday: { id: string; name: string }[];
+  firstGapToday: string | null;
+  rebookingDue: { id: string; name: string; dateStr: string; avgIntervalDays: number; serviceId: string | null }[];
   forecast: { hoje: Forecast; semana: Forecast; mes: Forecast } | null;
 };
 
@@ -98,6 +106,10 @@ export default function InicioPage() {
   const [overdueCount, setOverdueCount] = useState(cached?.overdueCount ?? 0);
   const [overdueClients, setOverdueClients] = useState<{ id: string; name: string }[]>(cached?.overdueClients ?? []);
   const [birthdaysWeekCount, setBirthdaysWeekCount] = useState(cached?.birthdaysWeekCount ?? 0);
+  const [pendingCount, setPendingCount] = useState(cached?.pendingCount ?? 0);
+  const [birthdaysToday, setBirthdaysToday] = useState<{ id: string; name: string }[]>(cached?.birthdaysToday ?? []);
+  const [firstGapToday, setFirstGapToday] = useState<string | null>(cached?.firstGapToday ?? null);
+  const [rebookingDue, setRebookingDue] = useState<InicioSnapshot["rebookingDue"]>(cached?.rebookingDue ?? []);
   const [forecast, setForecast] = useState<InicioSnapshot["forecast"]>(cached?.forecast ?? null);
 
   const load = useCallback(async () => {
@@ -128,6 +140,9 @@ export default function InicioPage() {
       { data: apptsForRelationship },
       { count: upcomingTotal },
       { data: forecastRows },
+      { data: futureAppts },
+      { count: pendingTotal },
+      weekGaps,
     ] = await Promise.all([
       // Sessão local (sem ida ao servidor de login) + perfil na mesma rodada:
       // antes, o getUser() e depois o perfil somavam duas idas e voltas à tela.
@@ -162,7 +177,7 @@ export default function InicioPage() {
       // Relacionamento — mesma lógica pura usada em Clientes (nenhuma regra
       // nova inventada aqui, só reaproveitada).
       supabase.from("clients").select("id, name, birth_date").eq("company_id", companyId).is("archived_at", null),
-      supabase.from("appointments").select("client_id, scheduled_start").eq("company_id", companyId).eq("status", "concluido"),
+      supabase.from("appointments").select("client_id, scheduled_start, service_id").eq("company_id", companyId).eq("status", "concluido"),
       // Próximos atendimentos: agendados/confirmados, de agora até 7 dias
       // (regra em lib/hive/dashboard.ts). Contagem feita no banco.
       supabase
@@ -180,6 +195,25 @@ export default function InicioPage() {
         .in("status", [...FORECAST_STATUSES])
         .gte("scheduled_start", fWin.from)
         .lte("scheduled_start", fWin.to),
+      // Reagendamento preditivo (Onda 2, item 4): clientes com algo já
+      // agendado no futuro não entram na lista de retornos.
+      supabase
+        .from("appointments")
+        .select("client_id, scheduled_start")
+        .eq("company_id", companyId)
+        .in("status", [...UPCOMING_STATUSES])
+        .gt("scheduled_start", now.toISOString())
+        .limit(500),
+      // Pendências em aberto: contagem total (a lista acima é só as 3 mais
+      // recentes); o resumo da manhã mostra o número certo.
+      supabase
+        .from("payments")
+        .select("id", { count: "exact", head: true })
+        .eq("company_id", companyId)
+        .in("status", ["pendente", "parcial"]),
+      // Buracos da semana (Onda 2, itens 6 e 7): hoje só conta o que ainda
+      // dá pra agendar; sem horário configurado, não há buraco.
+      loadWeekGaps(supabase, companyId, startOfWeek(now, { weekStartsOn: 1 })),
     ]);
 
     const fr = (forecastRows as ForecastRow[] | null) ?? [];
@@ -191,12 +225,20 @@ export default function InicioPage() {
     const prof = session.profile as { display_name?: string | null; full_name?: string | null } | null;
 
     const visitsByClient = new Map<string, string[]>();
+    const lastServiceByClient = new Map<string, { at: string; serviceId: string | null }>();
     for (const a of apptsForRelationship ?? []) {
       visitsByClient.set(a.client_id, [...(visitsByClient.get(a.client_id) ?? []), a.scheduled_start]);
+      const cur = lastServiceByClient.get(a.client_id);
+      if (!cur || a.scheduled_start > cur.at) {
+        lastServiceByClient.set(a.client_id, { at: a.scheduled_start, serviceId: a.service_id ?? null });
+      }
     }
+    const futureBooked = new Set(((futureAppts as { client_id: string }[] | null) ?? []).map((a) => a.client_id));
     let overdue = 0;
     let birthdaysWeek = 0;
     const overdueList: { id: string; name: string }[] = [];
+    const birthdaysTodayList: { id: string; name: string }[] = [];
+    const rebookingDueList: InicioSnapshot["rebookingDue"] = [];
     for (const c of clientsForRelationship ?? []) {
       const rel = computeClientRelationship(visitsByClient.get(c.id) ?? []);
       if (rel.isOverdue && rel.visitCount > 0) {
@@ -205,7 +247,26 @@ export default function InicioPage() {
       }
       const days = daysUntilNextBirthday(c.birth_date);
       if (days !== null && days <= 7) birthdaysWeek += 1;
+      if (days === 0) birthdaysTodayList.push({ id: c.id, name: (c as { name: string }).name });
+      // Reagendamento preditivo (Onda 2, item 4): retorno estimado nos
+      // próximos 7 dias, ainda no ritmo (não sumida) e sem nada agendado.
+      // Quem já passou do ritmo cai na lista de sumidas, não aqui.
+      if (rel.nextEstimatedDate && !rel.isOverdue && !futureBooked.has(c.id) && rel.avgIntervalDays !== null) {
+        const ds = dateStrOf(rel.nextEstimatedDate);
+        if (isRebookingDue(ds, now)) {
+          rebookingDueList.push({
+            id: c.id,
+            name: (c as { name: string }).name,
+            dateStr: ds,
+            avgIntervalDays: rel.avgIntervalDays,
+            serviceId: lastServiceByClient.get(c.id)?.serviceId ?? null,
+          });
+        }
+      }
     }
+    // Primeiro buraco de hoje (Onda 2, item 7): só o que ainda dá pra agendar.
+    const todayStrSP = toSaoPauloDate(now.toISOString());
+    const firstGapToday = (weekGaps ?? []).find((g) => g.dateStr === todayStrSP)?.firstGap ?? null;
 
     const snap: InicioSnapshot = {
       forecast: {
@@ -227,6 +288,10 @@ export default function InicioPage() {
       overdueCount: overdue,
       overdueClients: overdueList,
       birthdaysWeekCount: birthdaysWeek,
+      pendingCount: pendingTotal ?? 0,
+      birthdaysToday: birthdaysTodayList,
+      firstGapToday,
+      rebookingDue: rebookingDueList,
     };
     setForecast(snap.forecast);
     setName(snap.name);
@@ -239,6 +304,10 @@ export default function InicioPage() {
     setOverdueCount(snap.overdueCount);
     setOverdueClients(snap.overdueClients);
     setBirthdaysWeekCount(snap.birthdaysWeekCount);
+    setPendingCount(snap.pendingCount);
+    setBirthdaysToday(snap.birthdaysToday);
+    setFirstGapToday(snap.firstGapToday);
+    setRebookingDue(snap.rebookingDue);
     writeScreenCache(cacheKey, snap);
 
     setLoading(false);
@@ -292,6 +361,31 @@ export default function InicioPage() {
         upcoming={upcomingCount}
         dateLabel={dateLabel}
       />
+
+      {/* RESUMO DA MANHÃ (Onda 2, item 7) — só quando há algo a mostrar */}
+      {!loading &&
+        shouldShowMorning({
+          appointmentsToday: activeAppointments.length,
+          pendingCount,
+          birthdaysToday: birthdaysToday.length,
+          firstGap: firstGapToday,
+        }) && (
+          <MorningSummary
+            appointmentsToday={activeAppointments.slice(0, 3).map((a) => ({
+              name: a.clients?.name ?? "Cliente",
+              time: new Date(a.scheduled_start).toLocaleTimeString("pt-BR", {
+                hour: "2-digit",
+                minute: "2-digit",
+                timeZone: "America/Sao_Paulo",
+              }),
+            }))}
+            appointmentsTodayTotal={activeAppointments.length}
+            todayRevenue={activeAppointments.reduce((s, a) => s + Number(a.price), 0)}
+            pendingCount={pendingCount}
+            birthdaysToday={birthdaysToday}
+            firstGapLabel={firstGapToday ? `hoje às ${firstGapToday}` : null}
+          />
+        )}
 
       <Card>
         <div className="mb-3 flex items-center justify-between">
@@ -479,6 +573,33 @@ export default function InicioPage() {
                 <Stat size="sm" value={birthdaysWeekCount} label={`aniversário${birthdaysWeekCount !== 1 ? "s" : ""} esta semana`} />
               </Link>
             )}
+          </div>
+        </Card>
+      )}
+
+      {/* PRÓXIMOS RETORNOS (Onda 2, item 4) — só quando há retorno estimado perto */}
+      {!loading && rebookingDue.length > 0 && (
+        <Card>
+          <h2 className="mb-1 text-sm font-semibold text-ink-700">Próximos retornos</h2>
+          <p className="mb-3 text-xs text-ink-400">Pelo ritmo de cada cliente — agende antes que vire sumida.</p>
+          <div className="space-y-1">
+            {rebookingDue.slice(0, 3).map((r) => (
+              <div key={r.id} className="flex items-center justify-between gap-3 rounded-md py-1.5">
+                <Link href={`/clientes/${r.id}`} className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-ink-800">{r.name}</span>
+                  <span className="block truncate text-xs text-ink-400">
+                    retorno em {rebookingDateLabel(r.dateStr)} · a cada {r.avgIntervalDays} dias
+                  </span>
+                </Link>
+                <Link
+                  href={`/agenda/novo?cliente=${r.id}${r.serviceId ? `&servico=${r.serviceId}` : ""}&data=${r.dateStr}`}
+                >
+                  <Button size="sm" variant="secondary">
+                    Agendar
+                  </Button>
+                </Link>
+              </div>
+            ))}
           </div>
         </Card>
       )}

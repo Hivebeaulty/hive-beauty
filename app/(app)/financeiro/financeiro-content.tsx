@@ -2,13 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { startOfWeek } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
-import { getPeriodRange, periodBoundsISO, PERIOD_LABEL, type Period } from "@/lib/hive/period";
+import { getPeriodRange, periodBoundsISO, PERIOD_LABEL, toSaoPauloDate, type Period } from "@/lib/hive/period";
 import { expenseEffectiveDate, isWithinPeriod, pendingReference, shortDateBR, splitPendingByPeriod } from "@/lib/hive/finance";
 import { formatMoney } from "@/lib/hive/format";
 import { buildChargeMessage, chargeSendKey } from "@/lib/hive/charge-message";
 import { sendErrorMessage } from "@/lib/hive/upcoming-message";
+import { loadWeekGaps } from "@/lib/hive/gaps";
+import { goalAdviceText, goalProgress, round2 } from "@/lib/hive/goals";
 import { useToast } from "@/components/ui/toast";
 import { FORECAST_STATUSES, forecastFor, periodHasFuture, type Forecast, type ForecastRow } from "@/lib/hive/forecast";
 import { getActiveProfessionals } from "@/lib/hive/schedule";
@@ -16,6 +19,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/ui/number-input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { Plus, ArrowRight } from "lucide-react";
@@ -84,6 +88,12 @@ export function FinanceiroContent() {
   // cobrar — o botão avisa para cadastrar em Configurações.
   const [pixKey, setPixKey] = useState<string | null>(null);
   const [chargingId, setChargingId] = useState<string | null>(null);
+  // Meta mensal (Onda 2, item 6): null = sem meta cadastrada (painel vazio).
+  const [goal, setGoal] = useState<number | null>(null);
+  const [goalInput, setGoalInput] = useState(0);
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [savingGoal, setSavingGoal] = useState(false);
+  const [weekGaps, setWeekGaps] = useState(0); // buracos de hoje até domingo
 
   const range = period === "personalizado" ? { start: customStart, end: customEnd } : getPeriodRange(period);
 
@@ -93,7 +103,7 @@ export function FinanceiroContent() {
     const { start, end } = range;
     const bounds = periodBoundsISO(start, end);
 
-    const [{ data: ind }, { data: expenses }, { data: appts }, profs, { data: pend }, { data: fRows }, { data: company }] =
+    const [{ data: ind }, { data: expenses }, { data: appts }, profs, { data: pend }, { data: fRows }, company, weekGapsRows] =
       await Promise.all([
         supabase.rpc("get_period_indicators", { p_company_id: companyId, p_start: start, p_end: end }),
         // Todas as despesas — filtro por data efetiva (paid_at > due_date >
@@ -124,9 +134,21 @@ export function FinanceiroContent() {
           .in("status", [...FORECAST_STATUSES])
           .gte("scheduled_start", bounds.from)
           .lte("scheduled_start", bounds.to),
-        // Chave Pix do negócio (0060): sem a migration, a consulta falha e
-        // o botão de cobrar orienta a cadastrar — a tela não quebra.
-        supabase.from("companies").select("pix_key").eq("id", companyId).single(),
+        // Meta mensal (Onda 2, item 6 — migration 0062): sem a migration, a
+        // consulta com a coluna nova falha e cai para a de antes; a tela não
+        // quebra e o painel fica no estado vazio.
+        (async () => {
+          const { data, error } = await supabase
+            .from("companies")
+            .select("pix_key, monthly_revenue_goal")
+            .eq("id", companyId)
+            .single();
+          if (!error) return data;
+          const { data: old } = await supabase.from("companies").select("pix_key").eq("id", companyId).single();
+          return old;
+        })(),
+        // Buracos desta semana (Onda 2, item 6): de hoje até domingo.
+        loadWeekGaps(supabase, companyId, startOfWeek(new Date(), { weekStartsOn: 1 })),
       ]);
 
     setIndicators((ind as unknown as Indicators[])?.[0] ?? null);
@@ -163,6 +185,14 @@ export function FinanceiroContent() {
 
     setPending((pend as unknown as PendingPayment[]) ?? []);
     setPixKey((company as { pix_key?: string | null } | null)?.pix_key?.trim() || null);
+    setGoal((company as { monthly_revenue_goal?: number | null } | null)?.monthly_revenue_goal ?? null);
+    // Buracos: só de hoje em diante (o que já passou não dá pra preencher).
+    const todayStr = toSaoPauloDate(new Date().toISOString());
+    setWeekGaps(
+      ((weekGapsRows as { dateStr: string; gaps: number }[] | null) ?? [])
+        .filter((g) => g.dateStr >= todayStr)
+        .reduce((s, g) => s + g.gaps, 0)
+    );
     // A RPC devolve o pendente TOTAL (todas as pendências em aberto). Aqui a
     // separação dentro/fora do período, para a conta do mês fechar.
     setPendingSplit(splitPendingByPeriod((pend as unknown as PendingPayment[]) ?? [], start, end));
@@ -215,6 +245,47 @@ export function FinanceiroContent() {
     toast.success("Cobrança enviada no WhatsApp.");
     load();
   }
+
+  // Meta mensal (Onda 2, item 6): salva na empresa. Sem a migration 0062, a
+  // coluna não existe e o update falha — a tela avisa, sem quebrar.
+  async function saveGoal() {
+    const value = round2(goalInput);
+    if (!(value > 0)) {
+      toast.error("Informe um valor maior que zero para a meta.");
+      return;
+    }
+    setSavingGoal(true);
+    const { error } = await createClient()
+      .from("companies")
+      .update({ monthly_revenue_goal: value })
+      .eq("id", companyId);
+    setSavingGoal(false);
+    if (error) {
+      toast.error("Não foi possível salvar a meta — a migration 0062 ainda não foi aplicada no banco.");
+      return;
+    }
+    setGoal(value);
+    setEditingGoal(false);
+    toast.success("Meta mensal salva.");
+  }
+
+  async function removeGoal() {
+    setSavingGoal(true);
+    const { error } = await createClient()
+      .from("companies")
+      .update({ monthly_revenue_goal: null })
+      .eq("id", companyId);
+    setSavingGoal(false);
+    if (error) {
+      toast.error("Não foi possível remover a meta. Tente novamente.");
+      return;
+    }
+    setGoal(null);
+    setEditingGoal(false);
+    toast.success("Meta removida.");
+  }
+
+  const progress = goal !== null ? goalProgress(indicators?.faturado ?? 0, goal) : null;
 
   return (
     <div className="space-y-6 pb-4">
@@ -325,6 +396,76 @@ export function FinanceiroContent() {
               </p>
             )}
           </Card>
+
+          {/* Meta do mês (Onda 2, item 6) — só faz sentido no período "Este mês" */}
+          {period === "mes" && (
+            <Card>
+              <h2 className="mb-1 text-sm font-semibold text-ink-700">Meta do mês</h2>
+              {goal === null ? (
+                <>
+                  <p className="mb-3 text-xs text-ink-400">
+                    Defina uma meta mensal de faturamento para acompanhar o crescimento.
+                  </p>
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1">
+                      <NumberInput label="Meta mensal (R$)" value={goalInput} onChange={setGoalInput} />
+                    </div>
+                    <Button onClick={() => void saveGoal()} loading={savingGoal} disabled={savingGoal}>
+                      Salvar meta
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="mb-3 text-xs text-ink-400">
+                    Faturamento do mês (receitas geradas no período) contra a meta.
+                  </p>
+                  <p className="whitespace-nowrap font-serif text-2xl font-medium tabular-nums text-ink-800">
+                    {formatMoney(indicators?.faturado)} <span className="text-base text-ink-400">de {formatMoney(goal)}</span>
+                  </p>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink-100">
+                    <div className="h-2 rounded-full bg-gold-700" style={{ width: `${progress?.percent ?? 0}%` }} />
+                  </div>
+                  <p className="mt-3 text-sm text-ink-700">{progress ? goalAdviceText(progress, weekGaps) : ""}</p>
+                  {editingGoal ? (
+                    <div className="mt-3 flex items-end gap-2">
+                      <div className="flex-1">
+                        <NumberInput label="Meta mensal (R$)" value={goalInput} onChange={setGoalInput} />
+                      </div>
+                      <Button onClick={() => void saveGoal()} loading={savingGoal} disabled={savingGoal}>
+                        Salvar
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setEditingGoal(false);
+                          setGoalInput(goal);
+                        }}
+                      >
+                        Cancelar
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="mt-3 flex gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setGoalInput(goal);
+                          setEditingGoal(true);
+                        }}
+                      >
+                        Editar meta
+                      </Button>
+                      <Button variant="ghost" size="sm" className="text-danger" onClick={() => void removeGoal()} disabled={savingGoal}>
+                        Remover meta
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </Card>
+          )}
 
           {/* Despesas -------------------------------------------------- */}
           <Card>
