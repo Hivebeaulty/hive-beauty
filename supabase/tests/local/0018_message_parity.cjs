@@ -36,6 +36,22 @@ const nowsFor = (iso) => {
 
 let seq = 0;
 const cases = [];
+
+// Sinal (Onda 1, 0060): só quando o banco local já tem as colunas de sinal —
+// o .sh aplica as migrations em ordem, então depois da 0060 elas existem.
+// Sem elas, os casos de sinal são pulados e o teste continua valendo.
+let hasDeposit = false;
+try {
+  const probe = execFileSync("psql", ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", DB], {
+    input: "select count(*) from information_schema.columns where table_name = 'appointments' and column_name = 'deposit_status';",
+    encoding: "utf8",
+  });
+  hasDeposit = Number(probe.trim()) === 1;
+} catch {
+  hasDeposit = false;
+}
+if (!hasDeposit) console.log("INFO sem colunas de sinal neste banco — casos de sinal pulados");
+
 for (const s of starts) for (const now of nowsFor(s)) {
   for (let k = 0; k < 6; k++) {
     seq++;
@@ -47,6 +63,15 @@ for (const s of starts) for (const now of nowsFor(s)) {
       display: displays[(seq + 2 * k) % displays.length], full: fulls[(seq + k) % fulls.length],
       business: businesses[(seq * 3 + k) % businesses.length], start: s, now,
       template: templates[(seq + 2 * k) % templates.length],
+      // 1 em cada 4 casos tem sinal pendente; parte sem chave Pix (sem
+      // "(chave: ...)") e parte sem política (usa o texto padrão).
+      deposit: hasDeposit && seq % 4 === 0
+        ? {
+            amount: 27.5 + (seq % 4),
+            pix: seq % 8 === 0 ? null : "pix@studio.com",
+            policy: seq % 8 === 4 ? null : "Sinal não devolvido após 12h.",
+          }
+        : null,
     });
   }
 }
@@ -58,12 +83,17 @@ for (const c of cases) {
   sql += `do $$ declare u uuid; co uuid; m uuid; sv uuid; cl uuid; begin
   insert into auth.users (email) values (${lit(email)}) returning id into u;
   update profiles set full_name = ${lit(c.full)}, display_name = ${lit(c.display === "" ? null : c.display)} where id = u;
-  insert into companies (name) values (${lit(c.business)}) returning id into co;
+  ${c.deposit
+    ? `insert into companies (name, pix_key, cancellation_policy) values (${lit(c.business)}, ${lit(c.deposit.pix)}, ${lit(c.deposit.policy)}) returning id into co;`
+    : `insert into companies (name) values (${lit(c.business)}) returning id into co;`}
   insert into company_members (company_id, user_id, role) values (co, u, 'professional') returning id into m;
   insert into services (company_id, name, duration_minutes) values (co, ${lit(c.service)}, ${c.duration}) returning id into sv;
   insert into clients (company_id, name) values (co, ${lit(c.client)}) returning id into cl;
-  insert into appointments (id, company_id, client_id, service_id, professional_member_id, scheduled_start, scheduled_end, price)
-    values ('${c.id}', co, cl, sv, m, '${c.start}', timestamptz '${c.start}' + interval '${c.duration} minutes', 10);
+  ${c.deposit
+    ? `insert into appointments (id, company_id, client_id, service_id, professional_member_id, scheduled_start, scheduled_end, price, deposit_required, deposit_amount, deposit_status)
+    values ('${c.id}', co, cl, sv, m, '${c.start}', timestamptz '${c.start}' + interval '${c.duration} minutes', 10, true, ${c.deposit.amount}, 'pendente');`
+    : `insert into appointments (id, company_id, client_id, service_id, professional_member_id, scheduled_start, scheduled_end, price)
+    values ('${c.id}', co, cl, sv, m, '${c.start}', timestamptz '${c.start}' + interval '${c.duration} minutes', 10);`}
   ${c.template === null ? "" : `insert into whatsapp_private.message_templates (company_id, confirmation_mode, confirmation_template) values (co, 'custom', ${lit(c.template)});`}
   insert into zz_out values (${c.n}, whatsapp_private.confirmation_text('${c.id}', '${c.now}'));
 end $$;\n`;
@@ -86,6 +116,7 @@ for (const c of cases) {
     now: new Date(c.now),
     variantSeed: c.id,
     customTemplate: c.template,
+    deposit: c.deposit ? { amount: c.deposit.amount, pixKey: c.deposit.pix, policy: c.deposit.policy } : null,
   });
   variants.add(msg.confirmationVariant(c.id));
   if (bySeq.get(c.n) === expected) pass++;
@@ -98,6 +129,8 @@ const ok = (cond, label) => { if (cond) { pass++; console.log(`PASS ${label}`); 
 const customValid = cases.filter((c) => c.template && tplmod.confirmationTemplateProblems(c.template).length === 0).length;
 const customInvalid = cases.filter((c) => c.template && tplmod.confirmationTemplateProblems(c.template).length > 0).length;
 ok(customValid >= 60 && customInvalid >= 20, `P-tpl mensagens próprias exercitadas: ${customValid} válidas e ${customInvalid} inválidas (caem nas variações)`);
+const depositCases = cases.filter((c) => c.deposit).length;
+ok(!hasDeposit || depositCases >= 10, `P-deposit casos de sinal exercitados: ${depositCases}`);
 ok(variants.size === msg.CONFIRMATION_VARIANTS, `P-var as ${msg.CONFIRMATION_VARIANTS} variações aparecem nos casos (${[...variants].sort().join(",")})`);
 console.log(`${fail === 0 ? "INFO" : "FAIL"} ${cases.length} casos comparados; divergentes: ${cases.length - (pass - 2)}`);
 console.log(`RESULTADO paridade 0018: PASS=${pass} FAIL=${fail}`);

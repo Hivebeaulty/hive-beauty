@@ -20,6 +20,7 @@
 // ---------------------------------------------------------------------------
 import { firstName } from "./format";
 import { confirmationTemplateProblems, renderConfirmationTemplate } from "./message-template";
+import { depositParagraph, type DepositInfo } from "./deposit";
 
 const TZ = "America/Sao_Paulo";
 
@@ -40,6 +41,13 @@ export type ConfirmationInput = {
   now?: Date;
   /** Define a variação do texto; por padrão deriva do cliente + horário. */
   variantSeed?: string;
+  /**
+   * Sinal pendente (Onda 1): quando presente, o parágrafo do sinal é anexado
+   * ao fim da mensagem — no sistema e na mensagem própria. ESPELHA o append
+   * de whatsapp_private.confirmation_text (migration 0060); o teste de
+   * paridade 0018 cobre os dois lados.
+   */
+  deposit?: DepositInfo | null;
 };
 
 type Parts = { weekday: string; day: string; month: string; hour: number; minute: number; ymd: string };
@@ -119,15 +127,17 @@ export function confirmationVariant(seed: string): number {
 export function buildConfirmationMessage(i: ConfirmationInput): string {
   const startsAt = typeof i.startsAt === "string" ? new Date(i.startsAt) : i.startsAt;
   const s = partsOf(startsAt);
+  const withDeposit = (base: string) =>
+    i.deposit ? `${base}\n\n${depositParagraph(i.deposit)}` : base;
   if (i.customTemplate && confirmationTemplateProblems(i.customTemplate).length === 0) {
-    return renderConfirmationTemplate(i.customTemplate, {
+    return withDeposit(renderConfirmationTemplate(i.customTemplate, {
       nome: firstName(i.clientName) ?? "",
       negocio: (i.businessName ?? "").trim(),
       servico: i.serviceName.trim(),
       data: `${s.day}/${s.month}`,
       dia_semana: s.weekday,
       horario: formatTimeLabel(s.hour, s.minute),
-    });
+    }));
   }
   const { em, para } = dayPhrases(startsAt, i.now);
   const hora = `às ${formatTimeLabel(s.hour, s.minute)}`;
@@ -151,5 +161,5 @@ export function buildConfirmationMessage(i: ConfirmationInput): string {
     [oi, `Só para confirmar: te espero ${em}, ${hora}${sv ? `, para ${sv}` : ""}. Até breve!`],
   ] as const)[variant];
 
-  return `${greeting}\n\n${body}`;
+  return withDeposit(`${greeting}\n\n${body}`);
 }

@@ -5,8 +5,11 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
 import { getPeriodRange, periodBoundsISO, PERIOD_LABEL, type Period } from "@/lib/hive/period";
-import { expenseEffectiveDate, isWithinPeriod, pendingReference, splitPendingByPeriod } from "@/lib/hive/finance";
+import { expenseEffectiveDate, isWithinPeriod, pendingReference, shortDateBR, splitPendingByPeriod } from "@/lib/hive/finance";
 import { formatMoney } from "@/lib/hive/format";
+import { buildChargeMessage, chargeSendKey } from "@/lib/hive/charge-message";
+import { sendErrorMessage } from "@/lib/hive/upcoming-message";
+import { useToast } from "@/components/ui/toast";
 import { FORECAST_STATUSES, forecastFor, periodHasFuture, type Forecast, type ForecastRow } from "@/lib/hive/forecast";
 import { getActiveProfessionals } from "@/lib/hive/schedule";
 import { PageHeader } from "@/components/ui/page-header";
@@ -49,7 +52,10 @@ type PendingPayment = {
   paid_amount: number | null;
   created_at: string;
   appointment_id: string | null;
-  clients: { name: string } | null;
+  client_id: string | null;
+  last_charged_at: string | null;
+  charge_count: number | null;
+  clients: { id: string; name: string; phone: string | null; phone_normalized: string | null } | null;
   appointments: { scheduled_start: string; services: { name: string } | { name: string }[] | null } | null;
 };
 
@@ -61,6 +67,7 @@ function serviceName(s: ApptRow["services"]) {
 
 export function FinanceiroContent() {
   const { companyId } = useCompany();
+  const toast = useToast();
   const [period, setPeriod] = useState<Period>("mes");
   const [customStart, setCustomStart] = useState(getPeriodRange("mes").start);
   const [customEnd, setCustomEnd] = useState(getPeriodRange("mes").end);
@@ -73,6 +80,10 @@ export function FinanceiroContent() {
   const [pending, setPending] = useState<PendingPayment[]>([]);
   const [pendingSplit, setPendingSplit] = useState({ inPeriod: 0, outOfPeriod: 0 });
   const [forecast, setForecast] = useState<Forecast | null>(null);
+  // Chave Pix do negócio (Onda 1, migration 0060): sem ela, não há como
+  // cobrar — o botão avisa para cadastrar em Configurações.
+  const [pixKey, setPixKey] = useState<string | null>(null);
+  const [chargingId, setChargingId] = useState<string | null>(null);
 
   const range = period === "personalizado" ? { start: customStart, end: customEnd } : getPeriodRange(period);
 
@@ -82,7 +93,7 @@ export function FinanceiroContent() {
     const { start, end } = range;
     const bounds = periodBoundsISO(start, end);
 
-    const [{ data: ind }, { data: expenses }, { data: appts }, profs, { data: pend }, { data: fRows }] =
+    const [{ data: ind }, { data: expenses }, { data: appts }, profs, { data: pend }, { data: fRows }, { data: company }] =
       await Promise.all([
         supabase.rpc("get_period_indicators", { p_company_id: companyId, p_start: start, p_end: end }),
         // Todas as despesas — filtro por data efetiva (paid_at > due_date >
@@ -100,7 +111,7 @@ export function FinanceiroContent() {
         // dentro/fora do período fechar com o total da RPC); a lista mostra as 6 mais recentes.
         supabase
           .from("payments")
-          .select("id, description, amount, paid_amount, created_at, appointment_id, clients(name), appointments(scheduled_start, services(name))")
+          .select("id, description, amount, paid_amount, created_at, appointment_id, client_id, last_charged_at, charge_count, clients(id, name, phone, phone_normalized), appointments(scheduled_start, services(name))")
           .eq("company_id", companyId)
           .in("status", ["pendente", "parcial"])
           .order("created_at", { ascending: false })
@@ -113,6 +124,9 @@ export function FinanceiroContent() {
           .in("status", [...FORECAST_STATUSES])
           .gte("scheduled_start", bounds.from)
           .lte("scheduled_start", bounds.to),
+        // Chave Pix do negócio (0060): sem a migration, a consulta falha e
+        // o botão de cobrar orienta a cadastrar — a tela não quebra.
+        supabase.from("companies").select("pix_key").eq("id", companyId).single(),
       ]);
 
     setIndicators((ind as unknown as Indicators[])?.[0] ?? null);
@@ -148,6 +162,7 @@ export function FinanceiroContent() {
     );
 
     setPending((pend as unknown as PendingPayment[]) ?? []);
+    setPixKey((company as { pix_key?: string | null } | null)?.pix_key?.trim() || null);
     // A RPC devolve o pendente TOTAL (todas as pendências em aberto). Aqui a
     // separação dentro/fora do período, para a conta do mês fechar.
     setPendingSplit(splitPendingByPeriod((pend as unknown as PendingPayment[]) ?? [], start, end));
@@ -159,6 +174,47 @@ export function FinanceiroContent() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Cobrança de pendência com link Pix (Onda 1): envia no WhatsApp da cliente
+  // a mensagem com o valor exato e a chave Pix, pela fila (wa_send_message).
+  // Registra quando cobrou, para a tela mostrar "Cobrado em dd/mm".
+  async function chargePending(p: PendingPayment) {
+    const client = p.clients;
+    if (!pixKey) {
+      toast.error("Cadastre a chave Pix em Configurações para cobrar por WhatsApp.");
+      return;
+    }
+    if (!client?.id || !client.phone_normalized) {
+      toast.error("Esta cliente não tem um celular válido para WhatsApp.");
+      return;
+    }
+    const open = Number(p.amount) - Number(p.paid_amount ?? 0);
+    const ref = pendingReference(p);
+    const message = buildChargeMessage({
+      clientName: client.name,
+      amount: open,
+      origin: ref.origin,
+      pixKey,
+    });
+    setChargingId(p.id);
+    const { error } = await createClient().rpc("wa_send_message", {
+      p_client_id: client.id,
+      p_body: message,
+      p_idempotency_key: chargeSendKey(p.id, message),
+    });
+    if (error) {
+      setChargingId(null);
+      toast.error(sendErrorMessage(error.code, error.message));
+      return;
+    }
+    await createClient()
+      .from("payments")
+      .update({ last_charged_at: new Date().toISOString(), charge_count: (p.charge_count ?? 0) + 1 })
+      .eq("id", p.id);
+    setChargingId(null);
+    toast.success("Cobrança enviada no WhatsApp.");
+    load();
+  }
 
   return (
     <div className="space-y-6 pb-4">
@@ -345,22 +401,32 @@ export function FinanceiroContent() {
               <div className="space-y-1">
                 {pending.slice(0, 6).map((p) => {
                   const ref = pendingReference(p);
+                  const open = Number(p.amount) - Number(p.paid_amount ?? 0);
                   return (
-                    <Link
-                      key={p.id}
-                      href={`/financeiro/receitas/${p.id}`}
-                      className="flex items-center justify-between gap-3 rounded-md py-1.5 hover:bg-ink-50"
-                    >
-                      <span className="min-w-0">
+                    <div key={p.id} className="flex items-center justify-between gap-3 rounded-md py-1.5">
+                      <Link href={`/financeiro/receitas/${p.id}`} className="min-w-0 flex-1 hover:bg-ink-50">
                         <span className="block truncate text-sm font-medium text-ink-800">{p.clients?.name ?? p.description ?? "Recebimento"}</span>
                         <span className="block truncate text-xs text-ink-400">
                           {ref.date} · {ref.origin}
+                          {p.last_charged_at ? ` · Cobrado em ${shortDateBR(p.last_charged_at)}` : ""}
                         </span>
-                      </span>
+                      </Link>
                       <span className="shrink-0 text-sm font-semibold text-warning">
-                        {formatMoney(Number(p.amount) - Number(p.paid_amount ?? 0))}
+                        {formatMoney(open)}
                       </span>
-                    </Link>
+                      {/* Cobrança com Pix (Onda 1): só para pendência com cliente. */}
+                      {p.clients?.id && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={chargingId === p.id}
+                          disabled={chargingId !== null}
+                          onClick={() => void chargePending(p)}
+                        >
+                          Cobrar
+                        </Button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

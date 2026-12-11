@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { format } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
@@ -8,7 +8,8 @@ import { useCompany } from "@/components/company-provider";
 import { getActiveProfessionals, getSlotGrid, hasAnyBusinessHours, type Professional, type SlotInfo } from "@/lib/hive/schedule";
 import { findOverlaps, needsOverlapConfirmation, OCCUPIED_SLOT_HINT, type OverlapInfo } from "@/lib/hive/simultaneous";
 import { SimultaneousDialog } from "@/components/agenda/simultaneous-dialog";
-import { formatDuration } from "@/lib/hive/format";
+import { formatDuration, formatMoney } from "@/lib/hive/format";
+import { depositFor, type DepositSettings } from "@/lib/hive/deposit";
 import { buildConfirmationMessage } from "@/lib/hive/appointment-message";
 import { resolveSignatureName } from "@/lib/hive/display-name";
 import { whatsappChatLink, whatsappReach, type WhatsappReach } from "@/lib/hive/phone";
@@ -96,6 +97,11 @@ export default function NovoAgendamentoPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedAppointment | null>(null);
+  // Sinal via Pix (Onda 1, migration 0060): regras da empresa + chave e
+  // política para o texto da confirmação. null = sem migration ou desligado.
+  const [depositSettings, setDepositSettings] = useState<(DepositSettings & { pixKey: string | null; policy: string | null }) | null>(null);
+  // Cliente nova = sem atendimento concluído (para a regra "só clientes novas").
+  const [isNewClient, setIsNewClient] = useState<boolean | null>(null);
   // Como cada profissional quer ser chamada (assina a mensagem). Se a função do
   // banco ainda não existir, fica vazio e usamos o 1º nome cadastrado.
   const [displayNames, setDisplayNames] = useState<Map<string, { display: string | null; full: string | null }>>(
@@ -129,6 +135,25 @@ export default function NovoAgendamentoPage() {
       else if (list.some((p) => p.id === memberId)) setProfessionalId(memberId);
     });
     hasAnyBusinessHours(supabase, companyId).then(setHoursConfigured);
+    // Sinal (0060): sem a migration, a consulta falha e o sinal fica
+    // indisponível — o resto do formulário funciona como antes.
+    supabase
+      .from("companies")
+      .select("deposit_enabled, deposit_percent, deposit_new_clients_only, deposit_min_price, deposit_min_duration, pix_key, cancellation_policy")
+      .eq("id", companyId)
+      .single()
+      .then(({ data, error }) => {
+        if (error || !data) return;
+        setDepositSettings({
+          enabled: data.deposit_enabled ?? false,
+          percent: Number(data.deposit_percent ?? 30),
+          newClientsOnly: data.deposit_new_clients_only ?? true,
+          minPrice: data.deposit_min_price === null ? null : Number(data.deposit_min_price),
+          minDuration: data.deposit_min_duration === null ? null : Number(data.deposit_min_duration),
+          pixKey: data.pix_key ?? null,
+          policy: data.cancellation_policy ?? null,
+        });
+      });
     supabase.rpc("get_company_member_display_names", { p_company_id: companyId }).then(({ data, error }) => {
       if (error || !data) return;
       setDisplayNames(
@@ -155,6 +180,35 @@ export default function NovoAgendamentoPage() {
       cancelled = true;
     };
   }, [professionalId]);
+
+  // Cliente nova? (para a regra do sinal "só clientes novas")
+  useEffect(() => {
+    if (!clientId) {
+      setIsNewClient(null);
+      return;
+    }
+    let cancelled = false;
+    createClient()
+      .from("appointments")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", clientId)
+      .eq("status", "concluido")
+      .then(({ count }) => {
+        if (!cancelled) setIsNewClient((count ?? 0) === 0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId]);
+
+  // Sinal deste agendamento (só quando não é retroativo).
+  const depositDecision = useMemo(() => {
+    if (!depositSettings || retro || !clientId || !serviceId || isNewClient === null) {
+      return { required: false, amount: 0 };
+    }
+    const tot = totals({ price, minutes: duration }, extras);
+    return depositFor(depositSettings, { isNewClient, price: tot.price, durationMinutes: tot.minutes });
+  }, [depositSettings, retro, clientId, serviceId, isNewClient, price, duration, extras]);
 
   // Horários que a tela oferece: só os livres; com a opção ligada, também os ocupados (com pergunta).
   const slots = (allowSimul ? grid : grid.filter((g) => !g.occupied)).map((g) => g.time);
@@ -329,13 +383,18 @@ export default function NovoAgendamentoPage() {
 
     const supabase = createClient();
     // Com serviços adicionais: atendimento + adicionais numa ÚNICA operação (0033).
-    // Sem adicionais: a gravação direta de sempre.
+    // Sem adicionais: a gravação direta de sempre. O sinal vai junto nos dois
+    // casos, para a confirmação automática (0018) já nascer com o parágrafo.
+    const deposit = depositDecision.required
+      ? { deposit_required: true, deposit_amount: depositDecision.amount, deposit_status: "pendente" as const }
+      : null;
     const { data: inserted, error } = extras.length > 0
       ? await supabase.rpc("create_appointment_with_extras", {
           p_company_id: companyId, p_client_id: clientId, p_service_id: serviceId, p_professional_member_id: professionalId,
           p_scheduled_start: scheduledStart.toISOString(), p_scheduled_end: scheduledEnd.toISOString(),
           p_price: tot.price, p_notes: notes || null, p_extras: extras,
           ...(allowOverlap ? { p_allow_overlap: true } : {}),
+          ...(deposit ? { p_deposit_required: true, p_deposit_amount: deposit.deposit_amount } : {}),
         }).then((r) => ({ data: r.data ? { id: r.data as string } : null, error: r.error }))
       // .select("id").single(): só seguimos (e só oferecemos o WhatsApp) quando o
       // banco CONFIRMOU a gravação e devolveu o registro.
@@ -350,6 +409,7 @@ export default function NovoAgendamentoPage() {
       notes: notes || null,
       status: "agendado",
       ...(allowOverlap ? { overlap_ok: true } : {}),
+      ...(deposit ?? {}),
     }).select("id").single();
 
     setSaving(false);
@@ -400,6 +460,10 @@ export default function NovoAgendamentoPage() {
       professionalName,
       businessName: companyName,
       variantSeed: inserted.id,
+      // Sinal pendente: o parágrafo vai no fim da mensagem (manual e automática).
+      deposit: depositDecision.required && depositSettings
+        ? { amount: depositDecision.amount, pixKey: depositSettings.pixKey, policy: depositSettings.policy }
+        : null,
     });
     // Confirmação AUTOMÁTICA (0018): o banco já decidiu na mesma transação do
     // agendamento. Se ela está na fila, o wa.me some (evita mensagem em dobro).
@@ -748,6 +812,17 @@ export default function NovoAgendamentoPage() {
           onChange={(e) => setNotes(e.target.value)}
           rows={2}
         />
+
+        {/* Sinal via Pix (Onda 1): só quando a regra combina. */}
+        {depositDecision.required && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm text-ink-700">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+            <span>
+              Este agendamento pede sinal de <strong>{formatMoney(depositDecision.amount)}</strong> via Pix.
+              A cliente recebe a informação na confirmação.
+            </span>
+          </div>
+        )}
 
         {error && <p className="text-sm text-danger">{error}</p>}
 
