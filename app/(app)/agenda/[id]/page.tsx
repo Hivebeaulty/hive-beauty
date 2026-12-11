@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -39,6 +40,9 @@ import { describeChangeNotice, parseChangeNotice, type ChangeNoticeView } from "
 import { WhatsappConfirmationStatus } from "@/components/whatsapp-confirmation-status";
 import { buildDepositChargeMessage, depositChargeSendKey } from "@/lib/hive/charge-message";
 import { sendErrorMessage } from "@/lib/hive/upcoming-message";
+import { UPCOMING_STATUSES } from "@/lib/hive/dashboard";
+import { toSaoPauloDate } from "@/lib/hive/period";
+import { rebookingDateLabel, suggestNextVisit, type RebookingSuggestion } from "@/lib/hive/rebooking";
 import { ChevronLeft, Phone, StickyNote, Info, Wallet, Trash2, AlertTriangle, UserX, MessageCircle } from "lucide-react";
 
 type AppointmentDetail = {
@@ -49,11 +53,12 @@ type AppointmentDetail = {
   price: number;
   notes: string | null;
   professional_member_id: string;
+  service_id: string | null;
   deposit_required: boolean;
   deposit_amount: number | null;
   deposit_status: string;
   clients: { id: string; name: string; phone: string | null; phone_normalized: string | null } | null;
-  services: { name: string } | null;
+  services: { id: string; name: string } | null;
 };
 
 type PaymentSummary = { status: "pago" | "pendente" | "parcial"; amount: number; paid_amount: number; method: string };
@@ -84,6 +89,8 @@ export default function AgendamentoDetalhePage() {
   const [confirmation, setConfirmation] = useState<ConfirmationView | null>(null); // WhatsApp automático (0018)
   const [cancelNotice, setCancelNotice] = useState<ChangeNoticeView | null>(null); // aviso de cancelamento (0023)
   const [extraNames, setExtraNames] = useState<string[]>([]); // serviços adicionais (0033)
+  const [rebooking, setRebooking] = useState<RebookingSuggestion | null>(null); // próximo retorno (Onda 2, item 4)
+  const [rebookingBooked, setRebookingBooked] = useState<{ id: string; dateStr: string; time: string } | null>(null);
 
   // O botão "Atendimento realizado" aparece quando chega a hora do atendimento,
   // mesmo com a tela já aberta.
@@ -100,7 +107,7 @@ export default function AgendamentoDetalhePage() {
     const { data, error } = await supabase
       .from("appointments")
       .select(
-        "id, scheduled_start, scheduled_end, status, price, notes, professional_member_id, deposit_required, deposit_amount, deposit_status, clients(id, name, phone, phone_normalized), services(name)"
+        "id, scheduled_start, scheduled_end, status, price, notes, professional_member_id, service_id, deposit_required, deposit_amount, deposit_status, clients(id, name, phone, phone_normalized), services(id, name)"
       )
       .eq("id", id)
       .maybeSingle();
@@ -109,7 +116,7 @@ export default function AgendamentoDetalhePage() {
       const retry = await supabase
         .from("appointments")
         .select(
-          "id, scheduled_start, scheduled_end, status, price, notes, professional_member_id, clients(id, name, phone, phone_normalized), services(name)"
+          "id, scheduled_start, scheduled_end, status, price, notes, professional_member_id, service_id, clients(id, name, phone, phone_normalized), services(id, name)"
         )
         .eq("id", id)
         .maybeSingle();
@@ -127,6 +134,41 @@ export default function AgendamentoDetalhePage() {
     setExtraNames(((ex ?? []) as { services: { name: string } | { name: string }[] | null }[]).map((e) =>
       Array.isArray(e.services) ? e.services[0]?.name ?? "" : e.services?.name ?? ""));
     if (a) setFinalPrice(Number(a.price));
+
+    // Próximo retorno (Onda 2, item 4): a partir do histórico de visitas
+    // CONCLUÍDAS da cliente. Só sugere quando há ritmo (>= 2 visitas); se já
+    // houver algo agendado no futuro, mostra o agendamento em vez de sugerir.
+    if (a?.status === "concluido" && a.clients?.id) {
+      const { data: hist } = await supabase
+        .from("appointments")
+        .select("id, scheduled_start, scheduled_end, status, service_id")
+        .eq("company_id", companyId)
+        .eq("client_id", a.clients.id)
+        .order("scheduled_start", { ascending: false })
+        .limit(200);
+      const rows = (hist as { id: string; scheduled_start: string; scheduled_end: string; status: string; service_id: string | null }[] | null) ?? [];
+      const visits = rows.filter((h) => h.status === "concluido").map((h) => h.scheduled_start);
+      setRebooking(suggestNextVisit(visits));
+      const future = rows.find(
+        (h) => (UPCOMING_STATUSES as readonly string[]).includes(h.status) && new Date(h.scheduled_start).getTime() > Date.now()
+      );
+      setRebookingBooked(
+        future
+          ? {
+              id: future.id,
+              dateStr: toSaoPauloDate(future.scheduled_start),
+              time: new Date(future.scheduled_start).toLocaleTimeString("pt-BR", {
+                hour: "2-digit",
+                minute: "2-digit",
+                timeZone: "America/Sao_Paulo",
+              }),
+            }
+          : null
+      );
+    } else {
+      setRebooking(null);
+      setRebookingBooked(null);
+    }
 
     // Recebimento do atendimento concluído, via RPC: a profissional dona do
     // atendimento não lê a tabela payments (RLS admin-only), mas a RPC a autoriza.
@@ -163,7 +205,7 @@ export default function AgendamentoDetalhePage() {
       setConfirmation(confError ? null : describeConfirmation(parseConfirmation(conf)));
     }
     setLoading(false);
-  }, [id]);
+  }, [id, companyId]);
 
   useEffect(() => {
     load();
@@ -659,6 +701,47 @@ export default function AgendamentoDetalhePage() {
               </p>
             </div>
           )}
+        </Card>
+      )}
+
+      {/* Próximo retorno (Onda 2, item 4) — sugestão pelo ritmo da cliente.
+          Só uma sugestão em tela: nada é agendado nem enviado sozinho. */}
+      {appt.status === "concluido" && (rebookingBooked || rebooking) && (
+        <Card className="space-y-3">
+          <span className="text-sm font-medium text-ink-800">Próximo retorno</span>
+          {rebookingBooked ? (
+            <>
+              <p className="text-sm text-ink-600">
+                Já agendado para {rebookingDateLabel(rebookingBooked.dateStr)} às {rebookingBooked.time}.
+              </p>
+              <Link href={`/agenda/${rebookingBooked.id}`}>
+                <Button variant="secondary" className="w-full">
+                  Ver agendamento
+                </Button>
+              </Link>
+            </>
+          ) : rebooking ? (
+            <>
+              <p className="text-sm text-ink-600">
+                {rebooking.overdue
+                  ? "A data estimada já passou — vale agendar o quanto antes."
+                  : `Com o ritmo dela (a cada ${rebooking.avgIntervalDays} dias), o próximo retorno cai em ${rebookingDateLabel(
+                      rebooking.dateStr
+                    )}.`}
+              </p>
+              <Link
+                href={`/agenda/novo?cliente=${appt.clients?.id ?? ""}${appt.service_id ? `&servico=${appt.service_id}` : ""}&data=${
+                  rebooking.dateStr
+                }&hora=${new Date(appt.scheduled_start).toLocaleTimeString("pt-BR", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  timeZone: "America/Sao_Paulo",
+                })}`}
+              >
+                <Button className="w-full">Agendar retorno</Button>
+              </Link>
+            </>
+          ) : null}
         </Card>
       )}
 

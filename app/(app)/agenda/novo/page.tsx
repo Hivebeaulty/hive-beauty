@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { format } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
@@ -70,7 +70,7 @@ export default function NovoAgendamentoPage() {
   const [quickError, setQuickError] = useState<string | null>(null);
 
   const [clientId, setClientId] = useState(searchParams.get("cliente") || "");
-  const [serviceId, setServiceId] = useState("");
+  const [serviceId, setServiceId] = useState(searchParams.get("servico") || "");
   const [professionalId, setProfessionalId] = useState("");
   const [date, setDate] = useState(searchParams.get("data") || format(new Date(), "yyyy-MM-dd"));
   // Horário pré-preenchido pelo "clicar para criar" da Agenda (?hora=HH:MM).
@@ -222,6 +222,19 @@ export default function NovoAgendamentoPage() {
       setPrice(Number(svc.price));
     }
   }
+
+  // Pré-preenchimento do serviço (?servico=, usado pelo "Agendar retorno"):
+  // quando os serviços chegam, preenche duração e preço do serviço do link.
+  const servicePrefillDone = useRef(false);
+  useEffect(() => {
+    if (!servicesLoaded || servicePrefillDone.current) return;
+    servicePrefillDone.current = true;
+    const param = searchParams.get("servico") || "";
+    if (!param) return;
+    const svc = services.find((s) => s.id === param);
+    if (svc) handleServiceChange(svc.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [servicesLoaded, services]);
 
   // Cadastro rápido de cliente sem sair do formulário: nome + telefone.
   // Mesmo payload do formulário completo (ClienteForm) — sem verificação de
