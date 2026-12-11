@@ -292,6 +292,12 @@ export default function AgendaPage() {
       <div className="flex items-center justify-between gap-2">
         <h1 className="page-title">Agenda</h1>
         <div className="flex items-center gap-2">
+          <Link href="/agenda/lista-espera">
+            <Button size="sm" variant="secondary">
+              <span className="hidden sm:inline">Lista de espera</span>
+              <span className="sm:hidden">Espera</span>
+            </Button>
+          </Link>
           <Link href={`/agenda/bloquear?data=${dateParam}${profParam}`}>
             <Button size="sm" variant="secondary">
               <CalendarOff className="size-4" />

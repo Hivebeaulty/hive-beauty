@@ -195,6 +195,31 @@ export function isOpenAt(windows: BusinessWindow[], minutes: number): boolean {
   return windows.some((w) => minutes >= w.start && minutes < w.end);
 }
 
+/**
+ * Horários livres para o agendamento online (Onda 1) — geometria pura, sem I/O.
+ * A página pública recebe as janelas de funcionamento e os intervalos ocupados
+ * (bloqueios + atendimentos) do dia via get_public_day e calcula aqui.
+ * Um horário de início vale quando o serviço INTEIRO cabe numa janela e não
+ * cruza nenhum intervalo ocupado. Passo de 15 min, igual à grade interna.
+ */
+export function computeFreeSlots(
+  windows: BusinessWindow[],
+  occupied: BusinessWindow[],
+  durationMinutes: number
+): string[] {
+  const out: string[] = [];
+  if (durationMinutes <= 0) return out;
+  const busy = [...occupied].sort((a, b) => a.start - b.start);
+  const overlaps = (start: number, end: number) => busy.some((b) => start < b.end && end > b.start);
+  for (const w of [...windows].sort((a, b) => a.start - b.start)) {
+    const first = Math.ceil(w.start / SLOT_STEP_MINUTES) * SLOT_STEP_MINUTES;
+    for (let t = first; t + durationMinutes <= w.end; t += SLOT_STEP_MINUTES) {
+      if (!overlaps(t, t + durationMinutes)) out.push(minutesToTime(t));
+    }
+  }
+  return out;
+}
+
 /** Todas as linhas de business_hours da empresa (leitura leve, sem filtro por dia). */
 export async function getBusinessHours(
   supabase: SupabaseClient,

@@ -39,7 +39,12 @@ export async function middleware(request: NextRequest) {
     request.nextUrl.pathname.startsWith("/esqueci-senha") ||
     request.nextUrl.pathname.startsWith("/redefinir-senha");
 
-  if (!user && !isAuthRoute) {
+  // Agendamento online (Onda 1): página pública do estúdio, sem login — a
+  // cliente agenda sozinha. A RPC get_public_studio só devolve dados quando
+  // o agendamento online está ligado no negócio.
+  const isPublicRoute = request.nextUrl.pathname.startsWith("/agendar");
+
+  if (!user && !isAuthRoute && !isPublicRoute) {
     // Lembra a página pedida (ex.: /admin) para voltar a ela depois do login.
     const login = new URL("/login", request.url);
     const next = nextParamFor(request.nextUrl.pathname, request.nextUrl.search);

@@ -37,6 +37,8 @@ import { canEditAppointment, canManageConcluded } from "@/lib/hive/appointment-e
 import { servicesLabel } from "@/lib/hive/extra-services";
 import { describeChangeNotice, parseChangeNotice, type ChangeNoticeView } from "@/lib/hive/whatsapp-change-notice";
 import { WhatsappConfirmationStatus } from "@/components/whatsapp-confirmation-status";
+import { buildDepositChargeMessage, depositChargeSendKey } from "@/lib/hive/charge-message";
+import { sendErrorMessage } from "@/lib/hive/upcoming-message";
 import { ChevronLeft, Phone, StickyNote, Info, Wallet, Trash2, AlertTriangle, UserX, MessageCircle } from "lucide-react";
 
 type AppointmentDetail = {
@@ -47,7 +49,10 @@ type AppointmentDetail = {
   price: number;
   notes: string | null;
   professional_member_id: string;
-  clients: { id: string; name: string; phone: string | null } | null;
+  deposit_required: boolean;
+  deposit_amount: number | null;
+  deposit_status: string;
+  clients: { id: string; name: string; phone: string | null; phone_normalized: string | null } | null;
   services: { name: string } | null;
 };
 
@@ -60,7 +65,7 @@ type PaymentSummary = { status: "pago" | "pendente" | "parcial"; amount: number;
 export default function AgendamentoDetalhePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { role, memberId } = useCompany();
+  const { companyId, role, memberId } = useCompany();
   const toast = useToast();
   const [appt, setAppt] = useState<AppointmentDetail | null>(null);
   const [payment, setPayment] = useState<PaymentSummary | null>(null);
@@ -89,14 +94,33 @@ export default function AgendamentoDetalhePage() {
 
   const load = useCallback(async () => {
     const supabase = createClient();
-    const { data } = await supabase
+    // Sinal (Onda 1, migration 0060): sem a migration, a consulta com as
+    // colunas novas falha — cai para a consulta de antes e a seção de sinal
+    // some, sem quebrar o resto da tela.
+    const { data, error } = await supabase
       .from("appointments")
       .select(
-        "id, scheduled_start, scheduled_end, status, price, notes, professional_member_id, clients(id, name, phone), services(name)"
+        "id, scheduled_start, scheduled_end, status, price, notes, professional_member_id, deposit_required, deposit_amount, deposit_status, clients(id, name, phone, phone_normalized), services(name)"
       )
       .eq("id", id)
       .maybeSingle();
-    const a = data as unknown as AppointmentDetail | null;
+    let row = data;
+    if (error) {
+      const retry = await supabase
+        .from("appointments")
+        .select(
+          "id, scheduled_start, scheduled_end, status, price, notes, professional_member_id, clients(id, name, phone, phone_normalized), services(name)"
+        )
+        .eq("id", id)
+        .maybeSingle();
+      row = retry.data as typeof data;
+    }
+    const a = row as unknown as AppointmentDetail | null;
+    if (a && a.deposit_status === undefined) {
+      a.deposit_required = false;
+      a.deposit_amount = null;
+      a.deposit_status = "dispensado";
+    }
     setAppt(a);
     // serviços adicionais (0033); sem a tabela/erro => só o principal, como antes
     const { data: ex } = await supabase.from("appointment_extra_services").select("services(name)").eq("appointment_id", id).order("position");
@@ -167,6 +191,19 @@ export default function AgendamentoDetalhePage() {
     if (status === "cancelado") {
       const { data: n, error: nErr } = await supabase.rpc("wa_get_change_notice", { p_appointment_id: id });
       setCancelNotice(nErr ? null : describeChangeNotice(parseChangeNotice(n), "cancel"));
+      // Lista de espera (Onda 1): avisa a primeira da lista no WhatsApp.
+      // RPC ausente (0060 não aplicada) ou erro => nada é avisado aqui.
+      try {
+        const { data: w } = await supabase.rpc("notify_waitlist_for_cancelled", { p_appointment_id: id });
+        const wr = w as { notified?: boolean; client_name?: string; reason?: string } | null;
+        if (wr?.notified) {
+          toast.success(`Avisamos ${wr.client_name} no WhatsApp — primeira da lista de espera.`);
+        } else if (wr?.reason === "whatsapp_off") {
+          toast.error("WhatsApp desligado: avise a lista de espera manualmente.");
+        }
+      } catch {
+        // sem lista de espera neste banco; segue o cancelamento normal
+      }
     }
     // confirmação SÓ depois que o banco gravou; texto da ação real
     toast.success(
@@ -174,6 +211,64 @@ export default function AgendamentoDetalhePage() {
         "Status atualizado."
     );
     load();
+  }
+
+  // Sinal via Pix (Onda 1): marcar como recebido ou dispensar.
+  async function updateDeposit(status: "pago" | "dispensado") {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const { error } = await createClient()
+      .from("appointments")
+      .update({ deposit_status: status })
+      .eq("id", id);
+    setBusy(false);
+    if (error) {
+      setError("Não foi possível atualizar o sinal. Tente novamente.");
+      return;
+    }
+    toast.success(status === "pago" ? "Sinal marcado como recebido." : "Sinal dispensado.");
+    load();
+  }
+
+  // Cobrar o sinal no WhatsApp da cliente, com o valor e a chave Pix.
+  async function chargeDeposit() {
+    if (busy || !appt || !appt.deposit_amount) return;
+    const client = appt.clients;
+    if (!client?.id || !client.phone_normalized) {
+      toast.error("Esta cliente não tem um celular válido para WhatsApp.");
+      return;
+    }
+    setBusy(true);
+    const { data: company } = await createClient()
+      .from("companies")
+      .select("pix_key, cancellation_policy")
+      .eq("id", companyId)
+      .single();
+    const pixKey = (company as { pix_key?: string | null } | null)?.pix_key?.trim() || null;
+    if (!pixKey) {
+      setBusy(false);
+      toast.error("Cadastre a chave Pix em Configurações para cobrar o sinal.");
+      return;
+    }
+    const message = buildDepositChargeMessage({
+      clientName: client.name,
+      amount: Number(appt.deposit_amount),
+      serviceName: appt.services?.name ?? "",
+      pixKey,
+      policy: (company as { cancellation_policy?: string | null } | null)?.cancellation_policy ?? null,
+    });
+    const { error } = await createClient().rpc("wa_send_message", {
+      p_client_id: client.id,
+      p_body: message,
+      p_idempotency_key: depositChargeSendKey(id),
+    });
+    setBusy(false);
+    if (error) {
+      toast.error(sendErrorMessage(error.code, error.message));
+      return;
+    }
+    toast.success("Cobrança do sinal enviada no WhatsApp.");
   }
 
   async function handleConclude(e: React.FormEvent) {
@@ -371,6 +466,41 @@ export default function AgendamentoDetalhePage() {
           <MessageCircle className="mt-0.5 size-4 shrink-0 text-ink-400" aria-hidden="true" />
           <span>{cancelNotice.text}</span>
         </div>
+      )}
+
+      {/* Sinal via Pix (Onda 1) */}
+      {appt.deposit_required && appt.deposit_amount !== null && appt.status !== "cancelado" && appt.status !== "nao_compareceu" && (
+        <Card className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-ink-800">Sinal via Pix</span>
+            <Badge tone={appt.deposit_status === "pago" ? "success" : "warning"}>
+              {appt.deposit_status === "pago" ? "Recebido" : appt.deposit_status === "pendente" ? "Pendente" : "Dispensado"}
+            </Badge>
+          </div>
+          <div className="flex justify-between text-sm">
+            <span className="text-ink-400">Valor do sinal</span>
+            <span className="font-medium text-ink-800">{formatMoney(appt.deposit_amount)}</span>
+          </div>
+          {appt.deposit_status === "pendente" && (
+            <div className="space-y-2">
+              <Button variant="secondary" className="w-full" disabled={busy} onClick={() => void updateDeposit("pago")}>
+                Sinal recebido
+              </Button>
+              <Button variant="secondary" className="w-full" disabled={busy} onClick={() => void chargeDeposit()}>
+                <MessageCircle className="size-4" />
+                Cobrar sinal no WhatsApp
+              </Button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void updateDeposit("dispensado")}
+                className="w-full text-center text-xs font-medium text-ink-500 hover:text-ink-800 disabled:opacity-50"
+              >
+                Dispensar sinal
+              </button>
+            </div>
+          )}
+        </Card>
       )}
 
       {error && <p className="text-sm text-danger">{error}</p>}
