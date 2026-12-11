@@ -50,16 +50,117 @@ export function minutesLabel(min: number): string {
 // ----------------------------------------------------------------------------------------------
 
 // --- IGUAL a overdueNotification de lib/hive/push-alerts.ts (o teste compara os dois) -----------
-export function overdueNotification(count: number) {
+/** A sumida mais urgente, para o aviso semanal trazer a sugestão pronta. */
+export type OverdueUrgent = {
+  name: string;
+  daysOverdue: number;
+  slotLabel: string | null; // "qui, 18/12 às 14h", ou null sem buraco livre
+};
+
+/** Aviso semanal de clientes sumidas: quantas são e o que fazer. Sem a
+ *  sumida mais urgente, o texto é o de antes (só a contagem). Com ela, o
+ *  aviso traz a sugestão pronta: quem chamar e qual horário oferecer. */
+export function overdueNotification(count: number, urgent?: OverdueUrgent | null) {
   const one = count === 1;
+  const title = one ? "1 cliente sumida" : `${count} clientes sumidas`;
+  if (urgent) {
+    const first = urgent.name.trim().split(/\s+/)[0] || "Ela";
+    const body = urgent.slotLabel
+      ? `${first} está há ${urgent.daysOverdue} dias sem voltar — sugira ${urgent.slotLabel}.`
+      : `${first} está há ${urgent.daysOverdue} dias sem voltar. Veja a sugestão na lista de sumidas.`;
+    return { title, body, url: "/clientes?segmento=sumidas", tag: "overdue-clients" };
+  }
   return {
-    title: one ? "1 cliente sumida" : `${count} clientes sumidas`,
+    title,
     body: one
       ? "Dê uma olhada na lista e entre em contato com ela."
       : "Dê uma olhada na lista e entre em contato com elas.",
     url: "/clientes?segmento=sumidas",
     tag: "overdue-clients",
   };
+}
+// -------------------------------------------------------------------------------------------------
+
+// --- IGUAIS a timeToMinutes / minutesToTime / resolveBusinessWindows de lib/hive/schedule.ts,
+// --- busyInside / firstFreeGap de lib/hive/gaps.ts e urgencyDays / slotLabel de
+// --- lib/hive/reactivation.ts (o teste compara) ---
+export type GapWindow = { start: number; end: number };
+export type HourRow = {
+  weekday: number;
+  professional_member_id: string | null;
+  start_time: string;
+  end_time: string;
+};
+
+export function timeToMinutes(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + m;
+}
+
+export function minutesToTime(min: number): string {
+  const h = Math.floor(min / 60).toString().padStart(2, "0");
+  const m = (min % 60).toString().padStart(2, "0");
+  return `${h}:${m}`;
+}
+
+export function resolveBusinessWindows(rows: HourRow[], weekday: number, professionalId: string | null): GapWindow[] {
+  const dayRows = rows.filter((r) => r.weekday === weekday);
+  const own = professionalId !== null ? dayRows.filter((r) => r.professional_member_id === professionalId) : [];
+  const use = own.length > 0 ? own : dayRows.filter((r) => r.professional_member_id === null);
+  return use
+    .map((r) => ({ start: timeToMinutes(r.start_time.slice(0, 5)), end: timeToMinutes(r.end_time.slice(0, 5)) }))
+    .filter((w) => w.end > w.start)
+    .sort((a, b) => a.start - b.start);
+}
+
+export function busyInside(w: GapWindow, occupied: GapWindow[]): GapWindow[] {
+  const clipped = occupied
+    .map((o) => ({ start: Math.max(o.start, w.start), end: Math.min(o.end, w.end) }))
+    .filter((o) => o.end > o.start)
+    .sort((a, b) => a.start - b.start);
+  const merged: GapWindow[] = [];
+  for (const o of clipped) {
+    const last = merged[merged.length - 1];
+    if (last && o.start <= last.end) last.end = Math.max(last.end, o.end);
+    else merged.push({ ...o });
+  }
+  return merged;
+}
+
+export function firstFreeGap(windows: GapWindow[], occupied: GapWindow[], minGapMinutes = 60): { start: number } | null {
+  for (const w of [...windows].sort((a, b) => a.start - b.start)) {
+    const busy = busyInside(w, occupied);
+    let cursor = w.start;
+    for (const b of busy) {
+      if (b.start - cursor >= minGapMinutes) return { start: cursor };
+      cursor = Math.max(cursor, b.end);
+    }
+    if (w.end - cursor >= minGapMinutes) return { start: cursor };
+  }
+  return null;
+}
+
+/** Dias além do retorno esperado (mesma conta de urgencyDays em reactivation.ts).
+ *  Null sem histórico suficiente (< 2 visitas). */
+export function clientUrgency(visitDates: string[], nowMs: number): number | null {
+  const t = visitDates.map((d) => new Date(d).getTime()).sort((a, b) => a - b);
+  if (t.length < 2) return null;
+  const DAY = 86400000;
+  const daysSince = Math.floor((nowMs - t[t.length - 1]) / DAY);
+  let sum = 0;
+  for (let i = 1; i < t.length; i++) sum += (t[i] - t[i - 1]) / DAY;
+  const avg = Math.round(sum / (t.length - 1));
+  return daysSince - avg;
+}
+
+/** Rótulo do horário sugerido (mesma conta de slotLabel em reactivation.ts). */
+export function reactivationSlotLabel(dateStr: string, time: string): string {
+  const d = new Date(`${dateStr}T12:00:00-03:00`);
+  const wd = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, weekday: "short" }).format(d).replace(".", "");
+  const dm = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, day: "2-digit", month: "2-digit" }).format(d);
+  const [h, m] = time.split(":").map(Number);
+  const hh = Number.isFinite(h) ? (m ? `${h}h${String(m).padStart(2, "0")}` : `${h}h`) : time;
+  return `${wd}, ${dm} às ${hh}`;
 }
 // -------------------------------------------------------------------------------------------------
 
@@ -141,11 +242,22 @@ async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ da
   }
 }
 
-/** Quantas clientes ATIVAS da empresa estão sumidas (mesma lista da aba "Sumidas" em Clientes). */
-async function countOverdue(companyId: string): Promise<number> {
-  const clients = await fetchAll<{ id: string }>((a, b) =>
-    admin.from("clients").select("id").eq("company_id", companyId).is("archived_at", null).order("id").range(a, b));
-  const active = new Set(clients.map((c) => c.id));
+type OverdueSummary = {
+  count: number;
+  urgent: { name: string; daysOverdue: number; slot: { dateStr: string; time: string } | null } | null;
+};
+
+/** Quantas clientes ATIVAS da empresa estão sumidas + a mais urgente com o
+ *  primeiro buraco livre dos próximos 7 dias (mesma lista da aba "Sumidas"
+ *  em Clientes; mesma regra de lib/hive/relationship.ts: sem visita, não
+ *  conta; com 1 visita, 60 dias; com 2+, além do ritmo dela). A mais urgente
+ *  é a que mais passou do ritmo; sem histórico suficiente (< 2 visitas), não
+ *  há sugestão — só a contagem. */
+async function overdueSummary(companyId: string): Promise<OverdueSummary> {
+  const nowMs = Date.now();
+  const clients = await fetchAll<{ id: string; name: string }>((a, b) =>
+    admin.from("clients").select("id, name").eq("company_id", companyId).is("archived_at", null).order("id").range(a, b));
+  const active = new Map(clients.map((c) => [c.id, c.name]));
   const visits = await fetchAll<{ client_id: string; scheduled_start: string }>((a, b) =>
     admin.from("appointments").select("client_id, scheduled_start").eq("company_id", companyId).eq("status", "concluido").order("id").range(a, b));
   const byClient = new Map<string, string[]>();
@@ -155,10 +267,85 @@ async function countOverdue(companyId: string): Promise<number> {
     if (list) list.push(v.scheduled_start);
     else byClient.set(v.client_id, [v.scheduled_start]);
   }
-  const now = Date.now();
-  let n = 0;
-  for (const dates of byClient.values()) if (isOverdueClient(dates, now)) n++;
-  return n;
+  let count = 0;
+  let urgent: { name: string; urgency: number; daysSince: number } | null = null;
+  for (const [clientId, dates] of byClient) {
+    if (!isOverdueClient(dates, nowMs)) continue;
+    count++;
+    const u = clientUrgency(dates, nowMs);
+    if (u === null) continue;
+    const daysSince = Math.floor((nowMs - Math.max(...dates.map((d) => new Date(d).getTime()))) / 86400000);
+    if (!urgent || u > urgent.urgency) urgent = { name: active.get(clientId)!, urgency: u, daysSince };
+  }
+  if (!urgent) return { count, urgent: null };
+  const slot = await firstFreeSlotThisWeek(companyId, nowMs);
+  return { count, urgent: { name: urgent.name, daysOverdue: urgent.daysSince, slot } };
+}
+
+/** Primeiro buraco livre (>= 60 min) nos próximos 7 dias, ou null. Mesma
+ *  conta de lib/hive/gaps.ts (loadWeekGaps): janela de funcionamento,
+ *  compromissos e bloqueios; hoje só conta o que ainda dá pra agendar. */
+async function firstFreeSlotThisWeek(
+  companyId: string,
+  nowMs: number
+): Promise<{ dateStr: string; time: string } | null> {
+  const todayStr = dayKeyFmt.format(new Date(nowMs));
+  const nowMinutes = (() => {
+    const s = new Date(nowMs).toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false });
+    const [h, m] = s.split(":").map(Number);
+    return h * 60 + m;
+  })();
+  const todayNoon = new Date(`${todayStr}T12:00:00-03:00`);
+  const from = new Date(todayNoon.getTime() - 12 * 3600000);
+  const to = new Date(from.getTime() + 7 * 86400000);
+  const [hours, appts, blocks] = await Promise.all([
+    fetchAll<HourRow>((a, b) =>
+      admin.from("business_hours").select("weekday, professional_member_id, start_time, end_time").eq("company_id", companyId).range(a, b)),
+    fetchAll<{ scheduled_start: string; scheduled_end: string }>((a, b) =>
+      admin.from("appointments").select("scheduled_start, scheduled_end").eq("company_id", companyId)
+        .gte("scheduled_start", from.toISOString())
+        .lt("scheduled_start", to.toISOString())
+        .not("status", "in", "(cancelado,nao_compareceu)").order("id").range(a, b)),
+    fetchAll<{ start_at: string; end_at: string }>((a, b) =>
+      admin.from("blocked_times").select("start_at, end_at").eq("company_id", companyId)
+        .lt("start_at", to.toISOString())
+        .gt("end_at", from.toISOString()).order("id").range(a, b)),
+  ]);
+  for (let off = 0; off < 7; off++) {
+    const day = new Date(Date.UTC(todayNoon.getUTCFullYear(), todayNoon.getUTCMonth(), todayNoon.getUTCDate() + off, 12));
+    const dateStr = dayKeyFmt.format(day);
+    const weekday = day.getUTCDay();
+    let windows = resolveBusinessWindows(hours, weekday, null);
+    if (off === 0) {
+      windows = windows
+        .map((w) => ({ start: Math.max(w.start, nowMinutes), end: w.end }))
+        .filter((w) => w.end > w.start);
+    }
+    if (!windows.length) continue;
+    const occupied: GapWindow[] = [];
+    for (const a of appts) {
+      if (dayKeyFmt.format(new Date(a.scheduled_start)) !== dateStr) continue;
+      const s = timeToMinutes(new Date(a.scheduled_start).toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false }).slice(0, 5));
+      const e = timeToMinutes(new Date(a.scheduled_end).toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false }).slice(0, 5));
+      if (e > s) occupied.push({ start: s, end: e });
+    }
+    for (const b of blocks) {
+      const bs = new Date(b.start_at);
+      const be = new Date(b.end_at);
+      const s =
+        dayKeyFmt.format(bs) < dateStr
+          ? 0
+          : timeToMinutes(bs.toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false }).slice(0, 5));
+      const e =
+        dayKeyFmt.format(be) > dateStr
+          ? 24 * 60
+          : timeToMinutes(be.toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false }).slice(0, 5));
+      if (e > s) occupied.push({ start: s, end: e });
+    }
+    const gap = firstFreeGap(windows, occupied, 60);
+    if (gap) return { dateStr, time: minutesToTime(gap.start) };
+  }
+  return null;
 }
 
 type Stats = { sent: number; failed: number; dropped: number };
@@ -260,12 +447,19 @@ Deno.serve(async (req) => {
     if (e2) throw new Error(e2.message);
     const list = (recips as Recipient[]) ?? [];
     overdue.members = list.length;
-    const counts = new Map<string, number>();
+    const summaries = new Map<string, OverdueSummary>();
     for (const r of list) {
-      if (!counts.has(r.out_company_id)) counts.set(r.out_company_id, await countOverdue(r.out_company_id));
-      const n = counts.get(r.out_company_id)!;
-      if (n === 0) { overdue.none++; continue; }
-      await pushTo(r.subs ?? [], overdueNotification(n), 12 * 3600, overdue, dead, { memberId: r.out_member_id, kind: "overdue" });
+      if (!summaries.has(r.out_company_id)) summaries.set(r.out_company_id, await overdueSummary(r.out_company_id));
+      const s = summaries.get(r.out_company_id)!;
+      if (s.count === 0) { overdue.none++; continue; }
+      const urgent: OverdueUrgent | null = s.urgent
+        ? {
+            name: s.urgent.name,
+            daysOverdue: s.urgent.daysOverdue,
+            slotLabel: s.urgent.slot ? reactivationSlotLabel(s.urgent.slot.dateStr, s.urgent.slot.time) : null,
+          }
+        : null;
+      await pushTo(r.subs ?? [], overdueNotification(s.count, urgent), 12 * 3600, overdue, dead, { memberId: r.out_member_id, kind: "overdue" });
     }
   } catch (e) {
     overdue.error = true;

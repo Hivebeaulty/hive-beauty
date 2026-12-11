@@ -17,6 +17,17 @@ import { birthdayLabel, normalizeSegmentParam, type ClientSegment } from "@/lib/
 import { keepVisibleSelection } from "@/lib/hive/bulk-clients";
 import { ClientesBulkActions } from "@/components/clientes-bulk-actions";
 import { loadClientRows, type ClientRow } from "@/lib/hive/clients-data";
+import { loadWeekGaps, type DayGaps } from "@/lib/hive/gaps";
+import {
+  buildReactivationSuggestions,
+  findExistingSuggestion,
+  isSuppressedSuggestion,
+  type ExistingReactivationRow,
+  type LapsedClientInput,
+  type ReactivationSuggestion,
+} from "@/lib/hive/reactivation";
+import { ReactivationSuggestionCard } from "@/components/reactivation-suggestion";
+import { startOfWeek, addDays } from "date-fns";
 import { readScreenCache, writeScreenCache } from "@/lib/hive/screen-cache";
 import { phoneDisplay } from "@/lib/hive/phone";
 import { formatDateOnly } from "@/lib/hive/format";
@@ -63,6 +74,43 @@ export default function ClientesPage() {
   // Seleção múltipla (exclusão / inativação em massa)
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  // Reativação de sumidas (Onda 3, item 1): buracos das próximas duas
+  // semanas, decisões já registradas e quem já tem algo agendado no futuro.
+  const [weekGaps, setWeekGaps] = useState<DayGaps[]>([]);
+  const [existingReactivationRows, setExistingReactivationRows] = useState<ExistingReactivationRow[]>([]);
+  const [futureBooked, setFutureBooked] = useState<Set<string>>(new Set());
+
+  const loadExtras = useCallback(async () => {
+    const supabase = createClient();
+    const now = new Date();
+    const weekStart = startOfWeek(now, { weekStartsOn: 1 });
+    const [gapsThisWeek, gapsNextWeek, { data: rows }, { data: future }] = await Promise.all([
+      loadWeekGaps(supabase, companyId, weekStart),
+      loadWeekGaps(supabase, companyId, addDays(weekStart, 7)),
+      supabase
+        .from("reactivation_suggestions")
+        .select("id, client_id, suggested_date, suggested_time, service_name, message_text, status")
+        .eq("company_id", companyId)
+        .in("status", ["aprovada", "enviada", "descartada"])
+        .order("created_at", { ascending: false })
+        .limit(200),
+      supabase
+        .from("appointments")
+        .select("client_id")
+        .eq("company_id", companyId)
+        .in("status", ["agendado", "confirmado"])
+        .gt("scheduled_start", now.toISOString())
+        .limit(500),
+    ]);
+    setWeekGaps([...gapsThisWeek, ...gapsNextWeek]);
+    setExistingReactivationRows((rows ?? []) as ExistingReactivationRow[]);
+    setFutureBooked(new Set(((future as { client_id: string }[] | null) ?? []).map((a) => a.client_id)));
+  }, [companyId]);
+
+  useEffect(() => {
+    loadExtras();
+  }, [loadExtras]);
 
   const reload = useCallback(async () => {
     const { rows, failed } = await loadClientRows(createClient(), companyId);
@@ -116,6 +164,38 @@ export default function ClientesPage() {
       return matchesQuery && matchesView;
     });
   }, [clients, active, query, view]);
+
+  // Reativação de sumidas (Onda 3, item 1): uma sugestão por sumida, com o
+  // primeiro buraco livre. Descartada ou já enviada não reaparece.
+  const reactivationByClient = useMemo(() => {
+    const inputs: LapsedClientInput[] = active
+      .filter((c) => c.segments.includes("sumidas"))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        phoneNormalized: c.phone_normalized,
+        lastServiceId: c.lastServiceId,
+        lastServiceName: c.lastServiceName,
+        hasFutureAppointment: futureBooked.has(c.id),
+        rel: {
+          visitCount: c.count,
+          lastVisitDate: null,
+          daysSinceLastVisit: c.daysSinceLastVisit,
+          avgIntervalDays: c.avgIntervalDays,
+          nextEstimatedDate: null,
+          isOverdue: c.isOverdue,
+          // Mesmo corte de computeClientRelationship (>= 2 visitas).
+          hasEnoughHistory: c.count >= 2,
+        },
+      }));
+    const map = new Map<string, { suggestion: ReactivationSuggestion; existing: ExistingReactivationRow | null }>();
+    for (const s of buildReactivationSuggestions(inputs, weekGaps)) {
+      const row = findExistingSuggestion(existingReactivationRows, s.clientId, s.slot);
+      if (isSuppressedSuggestion(row)) continue;
+      map.set(s.clientId, { suggestion: s, existing: row });
+    }
+    return map;
+  }, [active, futureBooked, weekGaps, existingReactivationRows]);
 
   const emptyBase = view === "arquivadas" ? archivedCount === 0 : active.length === 0;
 
@@ -346,14 +426,33 @@ export default function ClientesPage() {
               </Card>
             );
             // Em modo de seleção a linha inteira marca/desmarca (não abre a ficha).
-            return selecting ? (
-              <label key={c.id} className="block cursor-pointer">
-                {body}
-              </label>
-            ) : (
-              <Link key={c.id} href={`/clientes/${c.id}`}>
-                {body}
-              </Link>
+            // Reativação de sumidas (Onda 3, item 1): a sugestão fica ABAIXO
+            // do cartão (fora do link para a ficha) e só nas abas de sumidas.
+            const reactivation =
+              !selecting && (view === "sumidas" || view === "fora_do_padrao")
+                ? (reactivationByClient.get(c.id) ?? null)
+                : null;
+            return (
+              <div key={c.id}>
+                {selecting ? (
+                  <label className="block cursor-pointer">{body}</label>
+                ) : (
+                  <Link href={`/clientes/${c.id}`}>{body}</Link>
+                )}
+                {reactivation && (
+                  <div className="mt-1.5">
+                    <ReactivationSuggestionCard
+                      suggestion={reactivation.suggestion}
+                      existing={reactivation.existing}
+                      companyId={companyId}
+                      onDone={() => {
+                        reload();
+                        loadExtras();
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
             );
           })}
           {selecting && (

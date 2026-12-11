@@ -28,7 +28,9 @@ export function toSaoPauloMinutes(iso: string | Date): number {
 }
 
 /** Intervalos ocupados recortados para dentro de uma janela, unidos e ordenados. */
-function busyInside(w: BusinessWindow, occupied: BusinessWindow[]): BusinessWindow[] {
+// Exportado para o teste de paridade comparar com o espelho da Edge Function
+// (a função na borda precisa das mesmas contas).
+export function busyInside(w: BusinessWindow, occupied: BusinessWindow[]): BusinessWindow[] {
   const clipped = occupied
     .map((o) => ({ start: Math.max(o.start, w.start), end: Math.min(o.end, w.end) }))
     .filter((o) => o.end > o.start)

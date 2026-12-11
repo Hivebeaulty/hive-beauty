@@ -34,6 +34,7 @@ function timeToMinutes(t: string) {
   const [h, m] = t.split(":").map(Number);
   return h * 60 + m;
 }
+export { timeToMinutes };
 export function minutesToTime(min: number) {
   const h = Math.floor(min / 60)
     .toString()
