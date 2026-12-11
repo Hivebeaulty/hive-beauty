@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { readScreenCache, writeScreenCache } from "@/lib/hive/screen-cache";
 import Link from "next/link";
-import { subDays, format, startOfWeek } from "date-fns";
+import { subDays, format, startOfWeek, addDays as addDaysFns } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
 import { getPeriodRange, periodBoundsISO, toSaoPauloDate } from "@/lib/hive/period";
@@ -12,6 +12,15 @@ import { resolveGreetingName } from "@/lib/hive/display-name";
 import { computeClientRelationship, daysUntilNextBirthday } from "@/lib/hive/relationship";
 import { dateStrOf, isRebookingDue, rebookingDateLabel } from "@/lib/hive/rebooking";
 import { loadWeekGaps } from "@/lib/hive/gaps";
+import {
+  buildReactivationSuggestions,
+  findExistingSuggestion,
+  isSuppressedSuggestion,
+  type ExistingReactivationRow,
+  type LapsedClientInput,
+  type ReactivationSuggestion,
+} from "@/lib/hive/reactivation";
+import { ReactivationSuggestionCard } from "@/components/reactivation-suggestion";
 import { shouldShowMorning } from "@/lib/hive/morning";
 import { MorningSummary } from "@/components/dashboard/morning-summary";
 import { Card } from "@/components/ui/card";
@@ -84,6 +93,8 @@ type InicioSnapshot = {
   birthdaysToday: { id: string; name: string }[];
   firstGapToday: string | null;
   rebookingDue: { id: string; name: string; dateStr: string; avgIntervalDays: number; serviceId: string | null }[];
+  // Reativação de sumidas (Onda 3, item 1): a sugestão da sumida mais urgente.
+  reactivation: { suggestion: ReactivationSuggestion | null; existing: ExistingReactivationRow | null };
   forecast: { hoje: Forecast; semana: Forecast; mes: Forecast } | null;
 };
 
@@ -110,6 +121,9 @@ export default function InicioPage() {
   const [birthdaysToday, setBirthdaysToday] = useState<{ id: string; name: string }[]>(cached?.birthdaysToday ?? []);
   const [firstGapToday, setFirstGapToday] = useState<string | null>(cached?.firstGapToday ?? null);
   const [rebookingDue, setRebookingDue] = useState<InicioSnapshot["rebookingDue"]>(cached?.rebookingDue ?? []);
+  const [reactivation, setReactivation] = useState<InicioSnapshot["reactivation"]>(
+    cached?.reactivation ?? { suggestion: null, existing: null }
+  );
   const [forecast, setForecast] = useState<InicioSnapshot["forecast"]>(cached?.forecast ?? null);
 
   const load = useCallback(async () => {
@@ -143,6 +157,9 @@ export default function InicioPage() {
       { data: futureAppts },
       { count: pendingTotal },
       weekGaps,
+      { data: servicesForReactivation },
+      nextWeekGaps,
+      { data: existingReactivationRows },
     ] = await Promise.all([
       // Sessão local (sem ida ao servidor de login) + perfil na mesma rodada:
       // antes, o getUser() e depois o perfil somavam duas idas e voltas à tela.
@@ -176,7 +193,11 @@ export default function InicioPage() {
         .gte("last_visit_at", activeSinceStr),
       // Relacionamento — mesma lógica pura usada em Clientes (nenhuma regra
       // nova inventada aqui, só reaproveitada).
-      supabase.from("clients").select("id, name, birth_date").eq("company_id", companyId).is("archived_at", null),
+      supabase
+        .from("clients")
+        .select("id, name, birth_date, phone_normalized")
+        .eq("company_id", companyId)
+        .is("archived_at", null),
       supabase.from("appointments").select("client_id, scheduled_start, service_id").eq("company_id", companyId).eq("status", "concluido"),
       // Próximos atendimentos: agendados/confirmados, de agora até 7 dias
       // (regra em lib/hive/dashboard.ts). Contagem feita no banco.
@@ -214,6 +235,20 @@ export default function InicioPage() {
       // Buracos da semana (Onda 2, itens 6 e 7): hoje só conta o que ainda
       // dá pra agendar; sem horário configurado, não há buraco.
       loadWeekGaps(supabase, companyId, startOfWeek(now, { weekStartsOn: 1 })),
+      // Reativação de sumidas (Onda 3, item 1): nomes dos serviços, buracos
+      // da próxima semana (para o horizonte de 7 dias não morrer no domingo)
+      // e decisões já registradas (aprovar/descartar/enviar). Sem a migration
+      // 0063, a última consulta falha e vira lista vazia — a tela segue sem
+      // a sugestão, sem quebrar.
+      supabase.from("services").select("id, name").eq("company_id", companyId),
+      loadWeekGaps(supabase, companyId, addDaysFns(startOfWeek(now, { weekStartsOn: 1 }), 7)),
+      supabase
+        .from("reactivation_suggestions")
+        .select("id, client_id, suggested_date, suggested_time, service_name, message_text, status")
+        .eq("company_id", companyId)
+        .in("status", ["aprovada", "enviada", "descartada"])
+        .order("created_at", { ascending: false })
+        .limit(200),
     ]);
 
     const fr = (forecastRows as ForecastRow[] | null) ?? [];
@@ -234,16 +269,34 @@ export default function InicioPage() {
       }
     }
     const futureBooked = new Set(((futureAppts as { client_id: string }[] | null) ?? []).map((a) => a.client_id));
+    const servicesById = new Map<string, string>(
+      ((servicesForReactivation as { id: string; name: string }[] | null) ?? []).map((s) => [s.id, s.name])
+    );
     let overdue = 0;
     let birthdaysWeek = 0;
     const overdueList: { id: string; name: string }[] = [];
     const birthdaysTodayList: { id: string; name: string }[] = [];
     const rebookingDueList: InicioSnapshot["rebookingDue"] = [];
+    const lapsedInputs: LapsedClientInput[] = [];
     for (const c of clientsForRelationship ?? []) {
       const rel = computeClientRelationship(visitsByClient.get(c.id) ?? []);
       if (rel.isOverdue && rel.visitCount > 0) {
         overdue += 1;
         overdueList.push({ id: c.id, name: (c as { name: string }).name });
+      }
+      // Reativação de sumidas (Onda 3, item 1): só quem está sumida COM
+      // histórico suficiente e sem nada agendado no futuro.
+      if (rel.isOverdue && rel.hasEnoughHistory && !futureBooked.has(c.id)) {
+        const last = lastServiceByClient.get(c.id);
+        lapsedInputs.push({
+          id: c.id,
+          name: (c as { name: string }).name,
+          phoneNormalized: (c as { phone_normalized?: string | null }).phone_normalized ?? null,
+          lastServiceId: last?.serviceId ?? null,
+          lastServiceName: last?.serviceId ? (servicesById.get(last.serviceId) ?? null) : null,
+          hasFutureAppointment: false,
+          rel,
+        });
       }
       const days = daysUntilNextBirthday(c.birth_date);
       if (days !== null && days <= 7) birthdaysWeek += 1;
@@ -267,6 +320,24 @@ export default function InicioPage() {
     // Primeiro buraco de hoje (Onda 2, item 7): só o que ainda dá pra agendar.
     const todayStrSP = toSaoPauloDate(now.toISOString());
     const firstGapToday = (weekGaps ?? []).find((g) => g.dateStr === todayStrSP)?.firstGap ?? null;
+
+    // Reativação de sumidas (Onda 3, item 1): a mais urgente, com o primeiro
+    // buraco livre das próximas duas semanas. Descartada ou já enviada some;
+    // aprovada reaparece com o texto para confirmar o envio.
+    const allGaps = [...(weekGaps ?? []), ...(nextWeekGaps ?? [])];
+    const reactivationRows = (existingReactivationRows ?? []) as ExistingReactivationRow[];
+    const reactivationCandidates = buildReactivationSuggestions(lapsedInputs, allGaps, now);
+    const reactivationPick =
+      reactivationCandidates.find((s) => {
+        const row = findExistingSuggestion(reactivationRows, s.clientId, s.slot);
+        return !row || row.status === "aprovada";
+      }) ?? null;
+    const reactivation = {
+      suggestion: reactivationPick,
+      existing: reactivationPick
+        ? findExistingSuggestion(reactivationRows, reactivationPick.clientId, reactivationPick.slot)
+        : null,
+    };
 
     const snap: InicioSnapshot = {
       forecast: {
@@ -292,6 +363,7 @@ export default function InicioPage() {
       birthdaysToday: birthdaysTodayList,
       firstGapToday,
       rebookingDue: rebookingDueList,
+      reactivation,
     };
     setForecast(snap.forecast);
     setName(snap.name);
@@ -308,6 +380,7 @@ export default function InicioPage() {
     setBirthdaysToday(snap.birthdaysToday);
     setFirstGapToday(snap.firstGapToday);
     setRebookingDue(snap.rebookingDue);
+    setReactivation(snap.reactivation);
     writeScreenCache(cacheKey, snap);
 
     setLoading(false);
@@ -566,6 +639,17 @@ export default function InicioPage() {
                 <Link href="/clientes?segmento=sumidas" className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-ink-500 hover:text-ink-800">
                   Ver todas as sumidas <ArrowRight className="size-3.5" />
                 </Link>
+                {reactivation.suggestion && (
+                  <div className="mt-3 border-t border-ink-100 pt-3">
+                    <p className="mb-2 text-xs font-medium text-ink-500">Sugestão de reativação</p>
+                    <ReactivationSuggestionCard
+                      suggestion={reactivation.suggestion}
+                      existing={reactivation.existing}
+                      companyId={companyId}
+                      onDone={load}
+                    />
+                  </div>
+                )}
               </div>
             )}
             {birthdaysWeekCount > 0 && (

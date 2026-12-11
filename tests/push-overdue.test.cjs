@@ -69,10 +69,10 @@ test("regra de sumida da função = regra do app (aba Sumidas: atrasada e com pe
 });
 
 test("a contagem usa só clientes ativas e atendimentos concluídos, e lê em páginas", () => {
-  assert.match(edgeSrc, /\.from\("clients"\)\.select\("id"\)\.eq\("company_id", companyId\)\.is\("archived_at", null\)/);
+  assert.match(edgeSrc, /\.from\("clients"\)\.select\("id, name"\)\.eq\("company_id", companyId\)\.is\("archived_at", null\)/);
   assert.match(edgeSrc, /\.eq\("status", "concluido"\)/);
   assert.match(edgeSrc, /const PAGE = 1000/);
-  assert.match(edgeSrc, /if \(n === 0\) \{ overdue\.none\+\+; continue; \}/, "sem sumidas não manda aviso");
+  assert.match(edgeSrc, /if \(s\.count === 0\) \{ overdue\.none\+\+; continue; \}/, "sem sumidas não manda aviso");
 });
 
 test("um erro no aviso de sumidas não derruba o aviso antes do atendimento", () => {
@@ -108,4 +108,92 @@ test("card: liga/desliga o aviso de sumidas e some só essa opção se a migrati
   assert.match(card, /push_set_overdue_alert/);
   assert.match(card, /overdue !== null &&/);
   assert.match(card, /role="switch"/);
+});
+
+// --- Onda 3, item 1: o aviso semanal traz a sumida mais urgente com a sugestão pronta ---
+
+// Extrai várias funções da Edge Function juntas (para espelhos que dependem um do outro).
+function edgeFns(names, prelude = "") {
+  const code = names
+    .map((n) => edgeSrc.match(new RegExp(`export function ${n}[\\s\\S]*?\\n}\\n`))[0])
+    .join("\n");
+  const js = transpileModule(prelude + code, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
+  const m = { exports: {} };
+  new Function("exports", "module", js)(m.exports, m);
+  return m.exports;
+}
+
+test("o aviso com a mais urgente traz quem chamar e qual horário oferecer (sem ela, só a contagem)", () => {
+  const urgent = { name: "Ana Silva", daysOverdue: 47, slotLabel: "qui, 18/12 às 14h" };
+  const x = lib.overdueNotification(3, urgent);
+  assert.equal(x.title, "3 clientes sumidas");
+  assert.match(x.body, /Ana está há 47 dias sem voltar/);
+  assert.match(x.body, /sugira qui, 18\/12 às 14h/);
+  assert.equal(x.url, "/clientes?segmento=sumidas");
+  // Sem buraco livre, o aviso aponta a lista em vez de inventar horário.
+  assert.match(lib.overdueNotification(1, { name: "Bia", daysOverdue: 30, slotLabel: null }).body, /Veja a sugestão na lista de sumidas/);
+  // Sem urgente, o texto é o de antes.
+  assert.match(lib.overdueNotification(1).body, /com ela\.$/);
+  // A função usa o MESMO texto da biblioteca, com e sem urgente.
+  const fn = edgeFn("overdueNotification");
+  for (const u of [null, urgent, { name: "Bia", daysOverdue: 30, slotLabel: null }]) {
+    assert.deepEqual(fn(2, u), lib.overdueNotification(2, u), JSON.stringify(u));
+  }
+});
+
+test("o espelho da função calcula a mesma urgência e o mesmo rótulo do horário que o app", () => {
+  const { clientUrgency } = edgeFns(["clientUrgency"]);
+  const reactivation = load(path.join(root, "lib/hive/reactivation.ts"));
+  const D = 86400000;
+  const now = new Date("2026-12-11T12:00:00-03:00");
+  const iso = (daysAgo) => new Date(now.getTime() - daysAgo * D).toISOString();
+  const cases = [
+    [iso(103), iso(75), iso(47)],
+    [iso(88), iso(74), iso(60)],
+    [iso(56), iso(28), iso(10)],
+    [iso(90)],
+    [],
+  ];
+  for (const dates of cases) {
+    const r = rel.computeClientRelationship(dates, now);
+    assert.equal(clientUrgency(dates, now.getTime()), reactivation.urgencyDays(r), JSON.stringify(dates));
+  }
+  const { reactivationSlotLabel } = edgeFns(["reactivationSlotLabel"], 'const TIME_ZONE = "America/Sao_Paulo";\n');
+  for (const slot of [
+    { dateStr: "2026-12-11", time: "14:00" },
+    { dateStr: "2026-12-18", time: "09:30" },
+    { dateStr: "2026-12-20", time: "08:00" },
+  ]) {
+    assert.equal(reactivationSlotLabel(slot.dateStr, slot.time), reactivation.slotLabel(slot), JSON.stringify(slot));
+  }
+});
+
+test("o espelho da função calcula o mesmo primeiro buraco livre que o app", () => {
+  const schedule = load(path.join(root, "lib/hive/schedule.ts"));
+  const gaps = load(path.join(root, "lib/hive/gaps.ts"));
+  const edge = edgeFns(["timeToMinutes", "minutesToTime", "resolveBusinessWindows", "busyInside", "firstFreeGap"]);
+  assert.equal(edge.timeToMinutes("09:30"), schedule.timeToMinutes("09:30"));
+  assert.equal(edge.minutesToTime(570), schedule.minutesToTime(570));
+  const rows = [
+    { weekday: 5, professional_member_id: null, start_time: "09:00:00", end_time: "19:00:00" },
+    { weekday: 5, professional_member_id: "p1", start_time: "10:00:00", end_time: "12:00:00" },
+    { weekday: 6, professional_member_id: null, start_time: "08:00:00", end_time: "12:00:00" },
+  ];
+  assert.deepEqual(edge.resolveBusinessWindows(rows, 5, null), schedule.resolveBusinessWindows(rows, 5, null));
+  assert.deepEqual(edge.resolveBusinessWindows(rows, 5, "p1"), schedule.resolveBusinessWindows(rows, 5, "p1"));
+  assert.deepEqual(edge.resolveBusinessWindows(rows, 6, null), schedule.resolveBusinessWindows(rows, 6, null));
+  const windows = [{ start: 540, end: 1140 }];
+  const occupiedCases = [[], [{ start: 540, end: 600 }], [{ start: 540, end: 1080 }], [{ start: 600, end: 660 }, { start: 660, end: 720 }]];
+  for (const occupied of occupiedCases) {
+    assert.deepEqual(edge.busyInside(windows[0], occupied), gaps.busyInside(windows[0], occupied), JSON.stringify(occupied));
+    assert.deepEqual(edge.firstFreeGap(windows, occupied), gaps.firstFreeGap(windows, occupied), JSON.stringify(occupied));
+  }
+});
+
+test("o resumo semanal usa a mesma regra de sumida e só sugere com histórico suficiente", () => {
+  assert.match(edgeSrc, /async function overdueSummary/);
+  assert.match(edgeSrc, /async function firstFreeSlotThisWeek/);
+  assert.match(edgeSrc, /clientUrgency\(dates, nowMs\)/);
+  assert.match(edgeSrc, /firstFreeSlotThisWeek\(companyId, nowMs\)/);
+  assert.match(edgeSrc, /overdueNotification\(s\.count, urgent\)/);
 });

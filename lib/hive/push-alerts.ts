@@ -1,5 +1,6 @@
 // Aviso no celular antes do atendimento (0048): opções, textos e utilidades puras.
 // Sem imports de pacotes: o teste (tests/load-ts.cjs) carrega este arquivo direto.
+import { firstName } from "./format";
 
 export const ALERT_OPTIONS = [
   { value: 15, label: "15 minutos antes" },
@@ -36,11 +37,28 @@ export function urlBase64ToUint8Array(base64: string) {
 }
 
 // --- IGUAIS a overdueNotification de supabase/functions/push-appointment-alerts/index.ts (o teste compara) ---
-/** Aviso semanal de clientes sumidas: quantas são e o que fazer. */
-export function overdueNotification(count: number) {
+/** A sumida mais urgente, para o aviso semanal trazer a sugestão pronta. */
+export type OverdueUrgent = {
+  name: string;
+  daysOverdue: number;
+  slotLabel: string | null; // "qui, 18/12 às 14h", ou null sem buraco livre
+};
+
+/** Aviso semanal de clientes sumidas: quantas são e o que fazer. Sem a
+ *  sumida mais urgente, o texto é o de antes (só a contagem). Com ela, o
+ *  aviso traz a sugestão pronta: quem chamar e qual horário oferecer. */
+export function overdueNotification(count: number, urgent?: OverdueUrgent | null) {
   const one = count === 1;
+  const title = one ? "1 cliente sumida" : `${count} clientes sumidas`;
+  if (urgent) {
+    const first = firstName(urgent.name) || urgent.name.trim().split(/\s+/)[0] || "Ela";
+    const body = urgent.slotLabel
+      ? `${first} está há ${urgent.daysOverdue} dias sem voltar — sugira ${urgent.slotLabel}.`
+      : `${first} está há ${urgent.daysOverdue} dias sem voltar. Veja a sugestão na lista de sumidas.`;
+    return { title, body, url: "/clientes?segmento=sumidas", tag: "overdue-clients" };
+  }
   return {
-    title: one ? "1 cliente sumida" : `${count} clientes sumidas`,
+    title,
     body: one
       ? "Dê uma olhada na lista e entre em contato com ela."
       : "Dê uma olhada na lista e entre em contato com elas.",
