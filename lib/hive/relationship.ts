@@ -11,6 +11,11 @@ import { parseDateOnly, todayInBusinessTz } from "./format";
 // média (precisa de pelo menos 2 visitas = 1 intervalo). Abaixo disso, cai
 // no fallback simples por período fixo.
 const MIN_VISITS_FOR_FREQUENCY = 2;
+// "Ritmo confiável" = média de 2+ intervalos (3+ visitas). Um único intervalo
+// (2 visitas) não é ritmo: é um único vão entre duas datas, e pode ser 1 dia
+// (duas visitas seguidas) — afirmar "a cada 1 dia" seria inventar um padrão
+// que não existe. Só com 2+ intervalos o "a cada X dias" pode ser afirmado.
+const MIN_VISITS_FOR_RELIABLE_RHYTHM = 3;
 // "Fora do padrão" = já passou 1.5x o intervalo médio dela sem voltar.
 const OVERDUE_MULTIPLIER = 1.5;
 // Fallback só usado quando NÃO há histórico suficiente pra frequência
@@ -28,7 +33,27 @@ export type ClientRelationship = {
   nextEstimatedDate: Date | null;
   isOverdue: boolean;
   hasEnoughHistory: boolean;
+  // Ritmo afirmável: 3+ visitas (2+ intervalos). Com só 2 visitas, a média
+  // existe mas NÃO é um ritmo — ver MIN_VISITS_FOR_RELIABLE_RHYTHM.
+  hasReliableRhythm: boolean;
 };
+
+/** "1 dia" / "2 dias" / "28 dias" — plural certo em pt-BR. */
+export function daysLabel(n: number): string {
+  return n === 1 ? "1 dia" : `${n} dias`;
+}
+
+/**
+ * "a cada 28 dias" quando o ritmo é afirmável, null quando não é. Aceita
+ * qualquer objeto com os dois campos (ClientRelationship, RebookingSuggestion
+ * ou ReactivationSuggestion). Use este helper em todo lugar que afirma o
+ * ritmo da cliente — nunca monte a frase "a cada X dias" direto do
+ * avgIntervalDays.
+ */
+export function rhythmLabel(rel: Pick<ClientRelationship, "hasReliableRhythm" | "avgIntervalDays">): string | null {
+  if (!rel.hasReliableRhythm || rel.avgIntervalDays === null) return null;
+  return `a cada ${daysLabel(rel.avgIntervalDays)}`;
+}
 
 // visitDates: datas de atendimentos CONCLUÍDOS de uma cliente, em qualquer ordem.
 export function computeClientRelationship(visitDates: (string | Date)[], now = new Date()): ClientRelationship {
@@ -44,6 +69,7 @@ export function computeClientRelationship(visitDates: (string | Date)[], now = n
       nextEstimatedDate: null,
       isOverdue: false,
       hasEnoughHistory: false,
+      hasReliableRhythm: false,
     };
   }
 
@@ -67,7 +93,16 @@ export function computeClientRelationship(visitDates: (string | Date)[], now = n
     ? daysSinceLastVisit > avgIntervalDays! * OVERDUE_MULTIPLIER
     : daysSinceLastVisit > FALLBACK_INACTIVE_DAYS;
 
-  return { visitCount, lastVisitDate, daysSinceLastVisit, avgIntervalDays, nextEstimatedDate, isOverdue, hasEnoughHistory };
+  return {
+    visitCount,
+    lastVisitDate,
+    daysSinceLastVisit,
+    avgIntervalDays,
+    nextEstimatedDate,
+    isOverdue,
+    hasEnoughHistory,
+    hasReliableRhythm: visitCount >= MIN_VISITS_FOR_RELIABLE_RHYTHM,
+  };
 }
 
 export type ClientSegment =

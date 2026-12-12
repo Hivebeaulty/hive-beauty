@@ -17,7 +17,7 @@ const nowNov26 = new Date("2026-11-26T18:00:00Z"); // 26/11, 15h em Brasília
 // --- Item 4: reagendamento preditivo ---------------------------------------
 test("suggestNextVisit: ritmo de 28 dias sugere a próxima data", () => {
   const s = rebooking.suggestNextVisit([v("2026-10-01"), v("2026-10-29"), v("2026-11-26")], nowNov26);
-  assert.deepEqual(s, { dateStr: "2026-12-24", avgIntervalDays: 28, overdue: false });
+  assert.deepEqual(s, { dateStr: "2026-12-24", avgIntervalDays: 28, overdue: false, hasReliableRhythm: true });
 });
 
 test("suggestNextVisit: sem histórico suficiente não inventa data", () => {
@@ -30,7 +30,7 @@ test("suggestNextVisit: data estimada passada sugere hoje e marca atraso", () =>
     [v("2026-09-01"), v("2026-09-29")],
     new Date("2026-12-11T15:00:00Z")
   );
-  assert.deepEqual(s, { dateStr: "2026-12-11", avgIntervalDays: 28, overdue: true });
+  assert.deepEqual(s, { dateStr: "2026-12-11", avgIntervalDays: 28, overdue: true, hasReliableRhythm: false });
 });
 
 test("isRebookingDue: só a janela dos próximos 7 dias", () => {

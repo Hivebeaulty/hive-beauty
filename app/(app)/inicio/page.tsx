@@ -9,7 +9,7 @@ import { useCompany } from "@/components/company-provider";
 import { getPeriodRange, periodBoundsISO, toSaoPauloDate } from "@/lib/hive/period";
 import { formatMoney, greetingForHour } from "@/lib/hive/format";
 import { resolveGreetingName } from "@/lib/hive/display-name";
-import { computeClientRelationship, daysUntilNextBirthday } from "@/lib/hive/relationship";
+import { computeClientRelationship, daysLabel, daysUntilNextBirthday } from "@/lib/hive/relationship";
 import { dateStrOf, isRebookingDue, rebookingDateLabel } from "@/lib/hive/rebooking";
 import { loadWeekGaps } from "@/lib/hive/gaps";
 import {
@@ -92,7 +92,7 @@ type InicioSnapshot = {
   pendingCount: number;
   birthdaysToday: { id: string; name: string }[];
   firstGapToday: string | null;
-  rebookingDue: { id: string; name: string; dateStr: string; avgIntervalDays: number; serviceId: string | null }[];
+  rebookingDue: { id: string; name: string; dateStr: string; avgIntervalDays: number; hasReliableRhythm: boolean; serviceId: string | null }[];
   // Reativação de sumidas (Onda 3, item 1): a sugestão da sumida mais urgente.
   reactivation: { suggestion: ReactivationSuggestion | null; existing: ExistingReactivationRow | null };
   forecast: { hoje: Forecast; semana: Forecast; mes: Forecast } | null;
@@ -312,6 +312,7 @@ export default function InicioPage() {
             name: (c as { name: string }).name,
             dateStr: ds,
             avgIntervalDays: rel.avgIntervalDays,
+            hasReliableRhythm: rel.hasReliableRhythm,
             serviceId: lastServiceByClient.get(c.id)?.serviceId ?? null,
           });
         }
@@ -672,7 +673,8 @@ export default function InicioPage() {
                 <Link href={`/clientes/${r.id}`} className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-ink-800">{r.name}</span>
                   <span className="block truncate text-xs text-ink-400">
-                    retorno em {rebookingDateLabel(r.dateStr)} · a cada {r.avgIntervalDays} dias
+                    retorno em {rebookingDateLabel(r.dateStr)}
+                    {r.hasReliableRhythm ? ` · a cada ${daysLabel(r.avgIntervalDays)}` : ""}
                   </span>
                 </Link>
                 <Link
