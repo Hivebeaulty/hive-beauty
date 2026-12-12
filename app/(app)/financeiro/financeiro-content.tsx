@@ -311,7 +311,7 @@ export function FinanceiroContent() {
 
       {/* Período ------------------------------------------------------- */}
       <div>
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <div className="flex flex-wrap gap-1.5 pb-1">
           {PERIOD_OPTIONS.map((p) => (
             <button
               key={p}
@@ -342,7 +342,7 @@ export function FinanceiroContent() {
       ) : (
         // No PC os cartões se organizam em duas colunas; no celular é a
         // mesma coluna única de sempre (gap = space-y de antes).
-        <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
           {/* Previsão (só para período que ainda não terminou) ------------ */}
           {forecast && periodHasFuture(range.end) && (
             <Card data-testid="forecast-period">

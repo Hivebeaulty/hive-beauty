@@ -91,7 +91,7 @@ export function ReceitasContent() {
       />
 
       <div className="space-y-2">
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <div className="flex flex-wrap gap-1.5 pb-1">
           {PERIOD_OPTIONS.map((p) => (
             <button
               key={p}
@@ -105,7 +105,7 @@ export function ReceitasContent() {
             </button>
           ))}
         </div>
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <div className="flex flex-wrap gap-1.5 pb-1">
           {["todos", "pago", "parcial", "pendente"].map((s) => (
             <button
               key={s}
@@ -131,7 +131,7 @@ export function ReceitasContent() {
       ) : rows.length === 0 ? (
         <EmptyState icon={Receipt} title="Nenhum recebimento neste período" description="Ajuste o período ou o filtro de status." />
       ) : (
-        <div className="grid gap-2 lg:grid-cols-2 lg:gap-3">
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-3">
           {rows.map((r) => (
             <Link key={r.id} href={`/financeiro/receitas/${r.id}`} className="block">
               <Card interactive padding="sm" className="flex items-center justify-between gap-3">

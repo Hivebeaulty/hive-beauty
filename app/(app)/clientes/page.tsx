@@ -360,7 +360,7 @@ export default function ClientesPage() {
       ) : (
         // No PC a lista vira grade de duas colunas; no celular é a mesma
         // coluna única de sempre (gap = space-y de antes).
-        <div className="grid gap-2 lg:grid-cols-2 lg:items-start lg:gap-3">
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:items-start lg:gap-3">
           <div className="flex items-center justify-between gap-2 lg:col-span-2">
             <p className="text-xs font-medium text-ink-400">
               {filtered.length} cliente{filtered.length > 1 ? "s" : ""}

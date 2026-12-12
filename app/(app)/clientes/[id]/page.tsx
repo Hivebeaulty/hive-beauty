@@ -211,7 +211,7 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
         </div>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[340px_1fr]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[340px_1fr]">
         {/* Coluna esquerda — contato, estatísticas, preferências */}
         <div className="space-y-5">
           <Card className="space-y-3">

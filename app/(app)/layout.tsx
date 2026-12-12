@@ -41,7 +41,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="min-h-screen bg-cream md:flex">
         <AppNav items={navItems} companyName={membership.companyName} />
 
-        <div className="flex-1 pb-20 md:pb-0">
+        <div className="min-w-0 flex-1 pb-20 md:pb-0">
           <MobileHeader companyName={membership.companyName} />
           {access.warning && (
             <div role="status" className="border-b border-ink-100 bg-sand px-4 py-2.5 text-center text-sm text-ink-700">
@@ -92,10 +92,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               )}
             </div>
           )}
-          {/* Mobile: coluna única (max-w-3xl). PC (lg+): usa a largura da
+          {/* Mobile: coluna única ajustada à tela do celular (px-5 de margem).
+              PC (lg+): usa a largura da
               tela ao lado da barra lateral; as páginas organizam os
               cartões em grade e os formulários se limitam a max-w-3xl. */}
-          <main className="mx-auto max-w-3xl px-4 py-6 md:px-8 lg:max-w-6xl lg:py-8">{children}</main>
+          <main className="mx-auto w-full min-w-0 max-w-3xl px-5 py-6 md:px-8 lg:max-w-6xl lg:py-8">{children}</main>
         </div>
       </div>
     </CompanyProvider>

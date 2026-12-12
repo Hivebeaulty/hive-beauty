@@ -25,7 +25,7 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
     <SettingsSaveProvider>
       {/* No PC os cartões de configuração ficam em duas colunas; no celular
           é a mesma coluna única de sempre (gap = space-y de antes). */}
-      <div className="grid gap-5 pb-4 lg:grid-cols-2 lg:items-start">
+      <div className="grid grid-cols-1 gap-5 pb-4 lg:grid-cols-2 lg:items-start">
         <Link href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800 lg:col-span-2">
           <ChevronLeft className="size-4" />
           Mais

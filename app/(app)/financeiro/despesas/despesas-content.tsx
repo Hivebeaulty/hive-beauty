@@ -83,7 +83,7 @@ export function DespesasContent() {
         }
       />
 
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
+      <div className="flex flex-wrap gap-1.5 pb-1">
         {PERIOD_OPTIONS.map((p) => (
           <button
             key={p}
@@ -113,7 +113,7 @@ export function DespesasContent() {
       ) : filtered.length === 0 ? (
         <EmptyState icon={TrendingDown} title="Nenhuma despesa neste período" description="Ajuste o período ou cadastre uma nova despesa." />
       ) : (
-        <div className="grid gap-2 lg:grid-cols-2 lg:gap-3">
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-3">
           {filtered.map((r) => (
             <Link key={r.id} href={`/financeiro/despesas/${r.id}`} className="block">
               <Card interactive padding="sm" className="flex items-center justify-between gap-3">

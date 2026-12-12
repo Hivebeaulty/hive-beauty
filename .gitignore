@@ -16,3 +16,6 @@ tests/ui/screenshots/
 # sistema
 .DS_Store
 .vercel
+
+# guia gerado no build a partir do .b64 (scripts/decode-guia.mjs)
+public/guia-socia.pdf
