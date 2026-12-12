@@ -289,9 +289,12 @@ export default function AgendaPage() {
 
   return (
     <div className="space-y-4 pb-4">
-      <div className="flex items-center justify-between gap-2">
+      {/* flex-wrap: no celular os três botões descem para a linha de baixo
+          do título em vez de cortar na direita ("+ Nov") e estourar a
+          largura da página; no PC continua numa linha. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
         <h1 className="page-title">Agenda</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link href="/agenda/lista-espera">
             <Button size="sm" variant="secondary">
               <span className="hidden sm:inline">Lista de espera</span>

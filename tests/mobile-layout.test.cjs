@@ -48,3 +48,37 @@ test("dinheiro em pt-BR com vírgula (nunca ponto decimal)", () => {
   assert.doesNotMatch(formatMoney(180), /180\.00/);
   assert.match(formatMoney(1234.5), /1\.234,50/);
 });
+
+// Botões cortados no celular (12/12/2026): cabeçalho título + botões sem
+// flex-wrap estourava a largura — "+ Recebimento" cortava no Financeiro e
+// "+ Novo" na Agenda; a página mais larga que a tela também deslocava a
+// barra inferior fixa. Estes testes guardam a correção.
+function read(rel) {
+  return fs.readFileSync(path.join(root, rel), "utf8");
+}
+
+test("cabeçalhos título + botões quebram de linha no celular", () => {
+  const pageHeader = read("components/ui/page-header.tsx");
+  assert.match(pageHeader, /flex flex-wrap items-start justify-between/);
+  assert.doesNotMatch(pageHeader, /shrink-0/);
+
+  const agenda = read("app/(app)/agenda/page.tsx");
+  assert.match(agenda, /flex flex-wrap items-center justify-between/);
+
+  const relatorios = read("app/(app)/mais/relatorios/page.tsx");
+  assert.match(relatorios, /flex flex-wrap items-start justify-between/);
+});
+
+test("barra inferior acima da grade da agenda e com safe-area", () => {
+  const nav = read("components/app-nav.tsx");
+  assert.match(nav, /fixed inset-x-0 bottom-0 z-40/);
+  assert.match(nav, /pb-\[env\(safe-area-inset-bottom/);
+
+  const layout = read("app/(app)/layout.tsx");
+  assert.match(layout, /pb-\[calc\(5rem\+env\(safe-area-inset-bottom/);
+});
+
+test("body sem overflow horizontal (página nunca mais larga que a tela)", () => {
+  const globals = read("app/globals.css");
+  assert.match(globals, /overflow-x:\s*clip/);
+});
