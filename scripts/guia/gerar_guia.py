@@ -760,6 +760,7 @@ def main():
         c.showPage()
     c.save()
     print(OUT)
+    print("Atualize o .b64: base64 -w 76 public/guia-socia.pdf > public/guia-socia.pdf.b64")
 
 
 if __name__ == "__main__":

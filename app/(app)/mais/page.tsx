@@ -20,7 +20,7 @@ export default async function MaisPage() {
     <div className="space-y-6 pb-4">
       <h1 className="page-title">Mais</h1>
 
-      <div className="grid gap-2 lg:grid-cols-2 lg:gap-3">
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-3">
         <Link href="/mais/servicos" className="block">
           <Card interactive className="flex items-center gap-3">
             <BrandIcon name="servicos" className="text-ink-700" />

@@ -429,7 +429,7 @@ export default function InicioPage() {
 
       {/* No PC os cartões se organizam em duas colunas; no celular é a
           mesma coluna única de sempre (gap = space-y de antes). */}
-      <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
       {/* HOJE: painel em destaque (indicadores) + agenda do dia ------------------ */}
       <div className="lg:col-span-2">
       <TodaySummary

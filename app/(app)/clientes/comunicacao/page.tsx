@@ -253,7 +253,7 @@ export default function ComunicacaoPage() {
           {/* 1 — Quem */}
           <section className="space-y-3">
             <StepTitle n={1} title="Quem vai receber" />
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+            <div className="flex flex-wrap gap-1.5 pb-1">
               {SEGMENTS.map((s) => (
                 <button
                   key={s.value}
