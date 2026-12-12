@@ -12,6 +12,9 @@ export type RebookingSuggestion = {
   dateStr: string; // yyyy-MM-dd
   avgIntervalDays: number;
   overdue: boolean; // a data estimada já passou — sugerir o quanto antes
+  // Ritmo afirmável (3+ visitas, 2+ intervalos). Com 2 visitas, a data é uma
+  // estimativa de um único intervalo — a tela mostra a data sem afirmar ritmo.
+  hasReliableRhythm: boolean;
 };
 
 function pad(n: number) {
@@ -42,9 +45,9 @@ export function suggestNextVisit(
   const today = todayStr(now);
   const next = dateStrOf(rel.nextEstimatedDate);
   if (next < today) {
-    return { dateStr: today, avgIntervalDays: rel.avgIntervalDays, overdue: true };
+    return { dateStr: today, avgIntervalDays: rel.avgIntervalDays, overdue: true, hasReliableRhythm: rel.hasReliableRhythm };
   }
-  return { dateStr: next, avgIntervalDays: rel.avgIntervalDays, overdue: false };
+  return { dateStr: next, avgIntervalDays: rel.avgIntervalDays, overdue: false, hasReliableRhythm: rel.hasReliableRhythm };
 }
 
 /** A data estimada cai nos próximos N dias (janela do lembrete no Início)? */

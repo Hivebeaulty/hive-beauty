@@ -186,6 +186,7 @@ export default function ClientesPage() {
           isOverdue: c.isOverdue,
           // Mesmo corte de computeClientRelationship (>= 2 visitas).
           hasEnoughHistory: c.count >= 2,
+          hasReliableRhythm: c.hasReliableRhythm,
         },
       }));
     const map = new Map<string, { suggestion: ReactivationSuggestion; existing: ExistingReactivationRow | null }>();

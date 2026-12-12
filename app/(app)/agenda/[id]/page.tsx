@@ -43,6 +43,7 @@ import { sendErrorMessage } from "@/lib/hive/upcoming-message";
 import { UPCOMING_STATUSES } from "@/lib/hive/dashboard";
 import { toSaoPauloDate } from "@/lib/hive/period";
 import { rebookingDateLabel, suggestNextVisit, type RebookingSuggestion } from "@/lib/hive/rebooking";
+import { daysLabel } from "@/lib/hive/relationship";
 import { ChevronLeft, Phone, StickyNote, Info, Wallet, Trash2, AlertTriangle, UserX, MessageCircle } from "lucide-react";
 
 type AppointmentDetail = {
@@ -725,9 +726,11 @@ export default function AgendamentoDetalhePage() {
               <p className="text-sm text-ink-600">
                 {rebooking.overdue
                   ? "A data estimada já passou — vale agendar o quanto antes."
-                  : `Com o ritmo dela (a cada ${rebooking.avgIntervalDays} dias), o próximo retorno cai em ${rebookingDateLabel(
-                      rebooking.dateStr
-                    )}.`}
+                  : rebooking.hasReliableRhythm
+                    ? `Com o ritmo dela (a cada ${daysLabel(rebooking.avgIntervalDays)}), o próximo retorno cai em ${rebookingDateLabel(
+                        rebooking.dateStr
+                      )}.`
+                    : `O próximo retorno cai em ${rebookingDateLabel(rebooking.dateStr)}.`}
               </p>
               <Link
                 href={`/agenda/novo?cliente=${appt.clients?.id ?? ""}${appt.service_id ? `&servico=${appt.service_id}` : ""}&data=${

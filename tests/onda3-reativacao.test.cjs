@@ -11,6 +11,7 @@ const root = path.join(__dirname, "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const reactivation = load(path.join(root, "lib/hive/reactivation.ts"));
 const rel = load(path.join(root, "lib/hive/relationship.ts"));
+const rebooking = load(path.join(root, "lib/hive/rebooking.ts"));
 
 // Sexta, 11/12/2026, 12h (America/Sao_Paulo).
 const NOW = new Date("2026-12-11T12:00:00-03:00");
@@ -166,4 +167,97 @@ test("nada de desconto, tela nova ou envio automático no código da sprint", ()
   }
   assert.doesNotMatch(read("app/(app)/inicio/page.tsx"), /href="\/reativacao/);
   assert.doesNotMatch(read("components/reactivation-suggestion.tsx"), /setInterval|setTimeout/);
+});
+
+// --- Correção do "a cada 1 dias" (11/12/2026) ----------------------------
+// Ritmo só é afirmado com 3+ visitas (2+ intervalos). Um único intervalo
+// (2 visitas) não é ritmo — e "1 dias" nem existe em português.
+
+test("ritmo: plural certo (1 dia / 2 dias) e só afirmado com 3+ visitas", () => {
+  assert.equal(rel.daysLabel(1), "1 dia");
+  assert.equal(rel.daysLabel(2), "2 dias");
+  assert.equal(rel.daysLabel(28), "28 dias");
+  // 2 visitas = 1 único intervalo: média existe, ritmo NÃO é afirmável.
+  const duas = rel.computeClientRelationship([iso(58), iso(57)], NOW);
+  assert.equal(duas.avgIntervalDays, 1);
+  assert.equal(duas.hasReliableRhythm, false);
+  assert.equal(rel.rhythmLabel(duas), null);
+  // 3 visitas = 2 intervalos: ritmo afirmável.
+  const tres = rel.computeClientRelationship([iso(103), iso(75), iso(47)], NOW);
+  assert.equal(tres.hasReliableRhythm, true);
+  assert.equal(rel.rhythmLabel(tres), "a cada 28 dias");
+  // 3 visitas com intervalo de 1 dia: ritmo afirmável, plural certo.
+  const diario = rel.computeClientRelationship([iso(3), iso(2), iso(1)], NOW);
+  assert.equal(diario.avgIntervalDays, 1);
+  assert.equal(rel.rhythmLabel(diario), "a cada 1 dia");
+  // 1 visita ou nenhuma: sem ritmo.
+  assert.equal(rel.computeClientRelationship([iso(90)], NOW).hasReliableRhythm, false);
+  assert.equal(rel.computeClientRelationship([], NOW).hasReliableRhythm, false);
+  assert.equal(rel.rhythmLabel(rel.computeClientRelationship([iso(90)], NOW)), null);
+});
+
+test("a linha da sugestão não afirma ritmo com histórico fraco (o caso da Dienefa)", () => {
+  // Dienefa: 2 visitas com 1 dia entre elas, última há 57 dias. A sugestão
+  // continua válida (ela está sumida), mas sem inventar ritmo.
+  const dienefa = input("dienefa", "Dienefa", [58, 57]);
+  const [s] = reactivation.buildReactivationSuggestions([dienefa], GAPS, NOW);
+  assert.equal(s.hasReliableRhythm, false);
+  assert.equal(
+    reactivation.suggestionLine(s),
+    "Chame a Dienefa: faz 57 dias desde a última visita. Ofereça sex, 11/12 às 14h."
+  );
+  assert.doesNotMatch(reactivation.suggestionLine(s), /a cada/);
+  assert.doesNotMatch(reactivation.suggestionLine(s), /1 dias/);
+  // Com 3 visitas, o ritmo aparece — e a mensagem continua sem desconto.
+  const ana = input("ana", "Ana Silva", [103, 75, 47]);
+  const [sa] = reactivation.buildReactivationSuggestions([ana], GAPS, NOW);
+  assert.equal(sa.hasReliableRhythm, true);
+  assert.match(reactivation.suggestionLine(sa), /ela fazia Manutenção a cada 28 dias/);
+  // Plural de 1 dia na linha, com ritmo afirmável e sem serviço nomeado.
+  const direta = {
+    clientName: "Ana Silva",
+    serviceName: null,
+    avgIntervalDays: 1,
+    daysSinceLastVisit: 1,
+    hasReliableRhythm: true,
+    slot: { dateStr: "2026-12-11", time: "14:00" },
+  };
+  assert.equal(
+    reactivation.suggestionLine(direta),
+    "Chame a Ana: faz 1 dia, ela voltava a cada 1 dia. Ofereça sex, 11/12 às 14h."
+  );
+});
+
+test("reagendamento: a sugestão carrega se o ritmo é afirmável", () => {
+  const v = (d) => `${d}T17:30:00Z`;
+  const nowNov26 = new Date("2026-11-26T18:00:00Z");
+  const tres = rebooking.suggestNextVisit([v("2026-10-01"), v("2026-10-29"), v("2026-11-26")], nowNov26);
+  assert.equal(tres.hasReliableRhythm, true);
+  const duas = rebooking.suggestNextVisit([v("2026-09-01"), v("2026-09-29")], new Date("2026-12-11T15:00:00Z"));
+  assert.equal(duas.hasReliableRhythm, false);
+});
+
+test("ritmo afirmado só via helper e só com ritmo confiável — em todo o código", () => {
+  const stripComments = (src) => src.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const files = [
+    "lib/hive/reactivation.ts",
+    "lib/hive/rebooking.ts",
+    "lib/hive/relationship.ts",
+    "app/(app)/agenda/[id]/page.tsx",
+    "app/(app)/inicio/page.tsx",
+    "app/(app)/clientes/[id]/page.tsx",
+    "app/(app)/clientes/page.tsx",
+    "lib/hive/clients-data.ts",
+  ];
+  for (const f of files) {
+    const src = stripComments(read(f));
+    // Ninguém monta "a cada ${...} dias" na mão — só o helper, via daysLabel.
+    assert.doesNotMatch(src, /a cada \$\{[^}]*\} dias/, f);
+    // Nem "a cada 1 dias" em nenhum outro formato.
+    assert.doesNotMatch(src, /a cada 1 dias/, f);
+  }
+  // As telas que mostram ritmo consultam o portão de confiabilidade.
+  assert.match(read("app/(app)/agenda/[id]/page.tsx"), /hasReliableRhythm/);
+  assert.match(read("app/(app)/inicio/page.tsx"), /hasReliableRhythm/);
+  assert.match(read("app/(app)/clientes/[id]/page.tsx"), /rhythmLabel/);
 });

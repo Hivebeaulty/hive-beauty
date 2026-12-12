@@ -6,7 +6,7 @@
 // qualquer envio. Nunca há desconto ou oferta inventada: a sugestão é o
 // horário livre + o serviço que a cliente já fazia. Sem histórico suficiente
 // (>= 2 visitas), sem sugestão — a função devolve lista vazia.
-import { computeClientRelationship, type ClientRelationship } from "./relationship";
+import { computeClientRelationship, daysLabel, rhythmLabel, type ClientRelationship } from "./relationship";
 import { parseDateOnly } from "./format";
 import { rebookingDateLabel } from "./rebooking";
 import { firstName } from "./format";
@@ -34,6 +34,9 @@ export type ReactivationSuggestion = {
   avgIntervalDays: number;
   daysSinceLastVisit: number;
   urgencyDays: number; // dias além do retorno esperado
+  // Ritmo afirmável (3+ visitas, 2+ intervalos). Com 2 visitas, a linha
+  // curta não afirma ritmo — ver suggestionLine.
+  hasReliableRhythm: boolean;
   slot: ReactivationSlot;
   messageText: string;
 };
@@ -135,6 +138,7 @@ export function buildReactivationSuggestions(
       avgIntervalDays: rel.avgIntervalDays,
       daysSinceLastVisit: rel.daysSinceLastVisit,
       urgencyDays: urgency,
+      hasReliableRhythm: rel.hasReliableRhythm,
       slot,
       messageText: buildReactivationMessage({
         clientName: c.name,
@@ -169,11 +173,20 @@ export function reactivationSendKey(suggestionId: string): string {
   return `reactivation:${suggestionId}`;
 }
 
-/** Linha curta da sugestão no card ("Chame a Ana: faz 47 dias..."). */
+/**
+ * Linha curta da sugestão no card ("Chame a Ana: faz 47 dias...").
+ * Ritmo só é afirmado quando é confiável (3+ visitas, 2+ intervalos): com
+ * 2 visitas, um único intervalo (ex.: 1 dia entre as duas visitas) não é
+ * ritmo — a linha diz só há quanto tempo ela não volta, sem "a cada X dias".
+ */
 export function suggestionLine(s: ReactivationSuggestion): string {
   const nome = firstName(s.clientName) ?? s.clientName;
-  const ritmo = s.serviceName
-    ? `ela fazia ${s.serviceName} a cada ${s.avgIntervalDays} dias`
-    : `ela voltava a cada ${s.avgIntervalDays} dias`;
-  return `Chame a ${nome}: faz ${s.daysSinceLastVisit} dias, ${ritmo}. Ofereça ${slotLabel(s.slot)}.`;
+  const faz = `faz ${daysLabel(s.daysSinceLastVisit)}`;
+  const ritmo = rhythmLabel(s);
+  const detalhe = ritmo
+    ? s.serviceName
+      ? `, ela fazia ${s.serviceName} ${ritmo}`
+      : `, ela voltava ${ritmo}`
+    : " desde a última visita";
+  return `Chame a ${nome}: ${faz}${detalhe}. Ofereça ${slotLabel(s.slot)}.`;
 }

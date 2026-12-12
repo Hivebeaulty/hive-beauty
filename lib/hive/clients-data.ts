@@ -26,6 +26,7 @@ export type ClientRow = {
   // Reativação de sumidas (Onda 3, item 1): ritmo e último serviço, para a
   // sugestão sem precisar de outra consulta por cliente.
   avgIntervalDays: number | null;
+  hasReliableRhythm: boolean;
   daysSinceLastVisit: number | null;
   lastServiceId: string | null;
   lastServiceName: string | null;
@@ -33,7 +34,7 @@ export type ClientRow = {
 
 type RawClient = Omit<
   ClientRow,
-  "count" | "isOverdue" | "daysToBirthday" | "segments" | "avgIntervalDays" | "daysSinceLastVisit" | "lastServiceId" | "lastServiceName"
+  "count" | "isOverdue" | "daysToBirthday" | "segments" | "avgIntervalDays" | "hasReliableRhythm" | "daysSinceLastVisit" | "lastServiceId" | "lastServiceName"
 >;
 
 export async function loadClientRows(
@@ -84,6 +85,7 @@ export async function loadClientRows(
       daysToBirthday,
       segments: classifySegments(rel, daysToBirthday),
       avgIntervalDays: rel.avgIntervalDays,
+      hasReliableRhythm: rel.hasReliableRhythm,
       daysSinceLastVisit: rel.daysSinceLastVisit,
       lastServiceId: last?.serviceId ?? null,
       lastServiceName: last?.serviceId ? (servicesById.get(last.serviceId) ?? null) : null,

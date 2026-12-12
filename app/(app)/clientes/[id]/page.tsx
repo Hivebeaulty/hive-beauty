@@ -17,7 +17,7 @@ import { splitAppointments, appointmentServicesLabel } from "@/lib/hive/upcoming
 // formatado aqui precisa dizer o fuso do negócio, senão o histórico mostra
 // atendimentos 3h adiantados e datas viradas perto da meia-noite.
 const TZ = "America/Sao_Paulo";
-import { computeClientRelationship, daysUntilNextBirthday, birthdayLabel } from "@/lib/hive/relationship";
+import { computeClientRelationship, daysUntilNextBirthday, birthdayLabel, rhythmLabel } from "@/lib/hive/relationship";
 import {
   Phone,
   Instagram,
@@ -284,7 +284,9 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
                       <span className="flex items-center gap-1.5 text-ink-400">
                         <Repeat className="size-3.5" /> Frequência média
                       </span>
-                      <span className="font-semibold text-ink-800">{`a cada ${relationship.avgIntervalDays} dias`}</span>
+                      <span className="font-semibold text-ink-800">
+                        {rhythmLabel(relationship) ?? "ainda sem ritmo definido"}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-ink-400">Próximo retorno (estimado)</span>
