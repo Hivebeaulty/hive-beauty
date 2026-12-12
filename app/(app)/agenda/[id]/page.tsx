@@ -456,8 +456,8 @@ export default function AgendamentoDetalhePage() {
       </button>
 
       <div>
-        <div className="flex items-start justify-between gap-3">
-          <h1 className="page-title">{appt.clients?.name}</h1>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h1 className="page-title min-w-0">{appt.clients?.name}</h1>
           <StatusBadge status={appt.status} />
         </div>
         <p className="text-sm text-ink-400">{servicesLabel([appt.services?.name, ...extraNames])}</p>

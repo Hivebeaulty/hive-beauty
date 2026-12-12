@@ -63,8 +63,10 @@ export function AppNav({ items, companyName }: { items: NavItem[]; companyName: 
         </div>
       </aside>
 
-      {/* Mobile — barra inferior */}
-      <nav className="fixed inset-x-0 bottom-0 z-10 flex border-t border-ink-100 bg-cream/95 dark:bg-surface/95 pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-4px_16px_-8px_rgba(42,29,22,0.12)] backdrop-blur md:hidden">
+      {/* Mobile — barra inferior. z-40: acima da grade da agenda (linha do
+          "agora" e blocos usam z-10) para a barra nunca ficar por baixo do
+          conteúdo; safe-area embaixo para não encostar no gesto do aparelho. */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-ink-100 bg-cream/95 dark:bg-surface/95 pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-4px_16px_-8px_rgba(42,29,22,0.12)] backdrop-blur md:hidden">
         {items.map((item) => {
           const icon = ICONS[item.href] ?? "inicio";
           const active = isActive(pathname, item.href);

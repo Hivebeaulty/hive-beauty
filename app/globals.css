@@ -121,6 +121,11 @@
 
 body {
   background-color: rgb(var(--c-cream-DEFAULT));
+  /* Rede de segurança contra overflow horizontal no celular: se algum
+     conteúdo passar da largura, ele é cortado em vez de alargar a página
+     (página mais larga que a tela desloca/corta até a barra inferior fixa).
+     `clip` não cria contêiner de rolagem, então sticky continua funcionando. */
+  overflow-x: clip;
 }
 
 /* Foco visível consistente em toda a aplicação — acessibilidade, sem

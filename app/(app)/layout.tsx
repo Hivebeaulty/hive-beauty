@@ -41,7 +41,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="min-h-screen bg-cream md:flex">
         <AppNav items={navItems} companyName={membership.companyName} />
 
-        <div className="min-w-0 flex-1 pb-20 md:pb-0">
+        {/* pb reserva a altura da barra inferior + safe-area, para o fim do
+            conteúdo nunca ficar escondido atrás dela no celular. */}
+        <div className="min-w-0 flex-1 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-0">
           <MobileHeader companyName={membership.companyName} />
           {access.warning && (
             <div role="status" className="border-b border-ink-100 bg-sand px-4 py-2.5 text-center text-sm text-ink-700">

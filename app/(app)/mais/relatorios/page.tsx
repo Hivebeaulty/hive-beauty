@@ -157,7 +157,7 @@ export default function RelatoriosPage() {
 
       <h1 className="page-title">Relatórios</h1>
 
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-wrap gap-1.5 pb-1">
           {PERIOD_OPTIONS.map((p) => (
             <button
