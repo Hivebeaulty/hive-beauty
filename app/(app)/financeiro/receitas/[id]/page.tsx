@@ -12,7 +12,7 @@ export default async function EditarReceitaPage({ params }: { params: Promise<{ 
   if (!payment) notFound();
 
   return (
-    <div className="space-y-4 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-4 pb-4">
       <Link href="/financeiro/receitas" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
         <ChevronLeft className="size-4" />
         Receitas

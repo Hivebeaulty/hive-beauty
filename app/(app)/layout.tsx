@@ -92,7 +92,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               )}
             </div>
           )}
-          <main className="mx-auto max-w-3xl px-4 py-6 md:px-8">{children}</main>
+          {/* Mobile: coluna única (max-w-3xl). PC (lg+): usa a largura da
+              tela ao lado da barra lateral; as páginas organizam os
+              cartões em grade e os formulários se limitam a max-w-3xl. */}
+          <main className="mx-auto max-w-3xl px-4 py-6 md:px-8 lg:max-w-6xl lg:py-8">{children}</main>
         </div>
       </div>
     </CompanyProvider>

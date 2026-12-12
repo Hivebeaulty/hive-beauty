@@ -388,7 +388,7 @@ export default function EditarAgendamentoPage() {
   }
   if (!canEditAppointment(original.status) && !(concluded && canManageConcluded(role) && origPay)) {
     return (
-      <div className="space-y-4">
+      <div className="mx-auto w-full max-w-3xl space-y-4">
         <h1 className="page-title">Editar agendamento</h1>
         <div className="flex items-start gap-2.5 rounded-lg border border-ink-200 bg-ink-50/60 px-4 py-3 text-sm text-ink-600">
           <Info className="mt-0.5 size-4 shrink-0 text-ink-400" />
@@ -407,7 +407,7 @@ export default function EditarAgendamentoPage() {
 
   if (done) {
     return (
-      <div className="space-y-4">
+      <div className="mx-auto w-full max-w-3xl space-y-4">
         <div className="flex flex-col items-center gap-2 py-4 text-center">
           <CheckCircle2 className="size-10 text-success" />
           <h1 className="text-xl font-semibold text-ink-800">{done.changed ? "Agendamento atualizado" : "Nada foi alterado"}</h1>
@@ -440,7 +440,7 @@ export default function EditarAgendamentoPage() {
   }
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
       <h1 className="page-title">Editar agendamento</h1>
 
       {concluded && (

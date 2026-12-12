@@ -113,9 +113,9 @@ export function DespesasContent() {
       ) : filtered.length === 0 ? (
         <EmptyState icon={TrendingDown} title="Nenhuma despesa neste período" description="Ajuste o período ou cadastre uma nova despesa." />
       ) : (
-        <div className="space-y-2">
+        <div className="grid gap-2 lg:grid-cols-2 lg:gap-3">
           {filtered.map((r) => (
-            <Link key={r.id} href={`/financeiro/despesas/${r.id}`}>
+            <Link key={r.id} href={`/financeiro/despesas/${r.id}`} className="block">
               <Card interactive padding="sm" className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate font-medium text-ink-800">{r.description}</p>

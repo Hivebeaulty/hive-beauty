@@ -1,4 +1,4 @@
-# Gera public/guia-socia.pdf (A5, 14 páginas) com a identidade da Sócia.
+# Gera public/guia-socia.pdf (A5, 16 páginas) com a identidade da Sócia.
 #
 # Uso (na raiz do repositório):
 #   pip install reportlab fonttools brotli pillow cairosvg
@@ -263,13 +263,14 @@ def p_capa(c):
          ParagraphStyle("cs", parent=LEAD, textColor=HexColor("#E9DFD3")))
     c.setFont("Serif", 6.8)
     c.setFillColor(HexColor("#CDBFAF"))
-    c.drawString(M, 30, "Para profissionais de beleza · Versão de novembro de 2026")
+    c.drawString(M, 30, "Para profissionais de beleza · Versão de dezembro de 2026")
 
 
 TOC = [
     ("Primeiro acesso", 3), ("Sua primeira semana", 4), ("Início e previsão de faturamento", 5), ("Agenda", 6),
-    ("Atendimento, passo a passo", 7), ("Editar um atendimento", 8), ("Clientes", 9), ("WhatsApp", 10),
-    ("Financeiro", 11), ("Relatórios e configurações", 12), ("Assinatura e suporte", 13),
+    ("Atendimento, passo a passo", 7), ("Editar um atendimento", 8), ("Clientes", 9),
+    ("Agendamento online e sinal", 10), ("A Sócia sugere", 11), ("WhatsApp", 12),
+    ("Financeiro", 13), ("Relatórios e configurações", 14), ("Assinatura e suporte", 15),
 ]
 
 
@@ -323,6 +324,12 @@ def p_primeiro_acesso(c):
         card(c, x, y, bw, 92)
         yy = para(c, t, x + 12, y - 12, bw - 24, ITEM_T)
         para(c, d, x + 12, yy - 4, bw - 24, BODY_MUTED)
+    y -= 92 + 12
+    card(c, M, y, W - 2 * M, 54, fill=AREIA, stroke=None)
+    yy = para(c, "No computador também", M + 12, y - 11, W - 2 * M - 24, ITEM_T)
+    para(c, "Abra o mesmo endereço no navegador do PC: o menu fica à esquerda e os cartões se organizam "
+            "lado a lado, usando a tela inteira. No celular, tudo continua como você conhece.",
+         M + 12, yy - 2, W - 2 * M - 24, SMALL)
     footer(c, 3)
 
 
@@ -336,8 +343,8 @@ def p_primeira_semana(c):
         ("Cadastre seus serviços", "<b>Mais › Serviços</b>: nome, duração e valor de cada um."),
         ("Ajuste seu horário", "<b>Mais › Configurações › Horário de funcionamento</b>."),
         ("Traga suas clientes", "<b>Clientes ›</b> ícone de importar: use os contatos do celular (.vcf) ou uma planilha (.csv)."),
-        ("Conecte o WhatsApp", "<b>Mais › Configurações › WhatsApp › Conectar WhatsApp</b> (passo a passo na página 10)."),
-        ("Marque o primeiro atendimento", "<b>Início › Novo atendimento</b>. A confirmação já sai pelo WhatsApp."),
+        ("Conecte o WhatsApp", "<b>Mais › Configurações › WhatsApp › Conectar WhatsApp</b> (passo a passo na página 12)."),
+        ("Marque o primeiro atendimento", "<b>Início › Novo agendamento</b>. A confirmação já sai pelo WhatsApp."),
     ]
     for t, d in items:
         h = 50
@@ -426,10 +433,10 @@ def p_agenda(c):
                 "os dias com atendimento: dourado para em aberto e verde para concluído.", M, y - 14, tw, BODY_MUTED)
     y = para(c, "Logo abaixo das datas, o <b>Previsto</b> soma o que já foi realizado e o que está agendado no período "
                 "que você está vendo, e acompanha as setas e o filtro de profissional.", M, y - 6, tw, BODY_MUTED)
-    kicker(c, "Novo atendimento", y - 24)
+    kicker(c, "Novo agendamento", y - 24)
     y -= 40
     for t in [
-        "Toque em <b>Novo atendimento</b> no Início ou em <b>Novo</b> na Agenda.",
+        "Toque em <b>Novo agendamento</b> no Início ou em <b>Novo</b> na Agenda.",
         "Escolha a cliente, o serviço e a profissional. A duração e o valor vêm do serviço e podem ser ajustados.",
         "Mais de um serviço? Adicione no mesmo atendimento: valor e duração somam sozinhos.",
         "Escolha um horário livre e salve. Se o WhatsApp estiver conectado, a cliente recebe a confirmação.",
@@ -545,6 +552,68 @@ def p_clientes(c):
     footer(c, 9)
 
 
+def p_agendamento_online(c):
+    bg(c, CREME)
+    kicker(c, "Agendamento online e sinal")
+    y = title(c, [("Sua agenda aberta,", False), ("sem perder o controle.", True)], H - M - 34)
+    y = para(c, "Você decide se a cliente pode marcar sozinha e se pede sinal. Tudo é opcional e fica "
+                "desligado até você ligar em <b>Mais › Configurações</b>.", M, y - 14, W - 2 * M, BODY_MUTED) - 16
+    kicker(c, "Agendamento online", y)
+    y -= 14
+    for t in [
+        "Ligue <b>Permitir agendamento online</b> em <b>Configurações › Agendamento online</b> e copie o seu link.",
+        "Cole o link na bio do Instagram ou mande no WhatsApp. A cliente escolhe o serviço, a profissional e um "
+        "horário livre, sem precisar criar conta.",
+        "O horário marcado já entra na sua Agenda, respeitando o seu horário de funcionamento.",
+        "Desligou? O link para de funcionar e nada muda na sua rotina.",
+    ]:
+        y = bullet(c, M, y, t, W - 2 * M, SMALL) - 6
+    y -= 8
+    kicker(c, "Sinal via Pix", y)
+    y -= 14
+    for t in [
+        "Cadastre a <b>chave Pix do negócio</b> em <b>Configurações › Pix e avaliações</b>.",
+        "Em <b>Sinal via Pix e cancelamento</b>, ligue o sinal e escolha o percentual. Dá para pedir só de clientes "
+        "novas, ou só em serviços acima de um valor ou de uma duração.",
+        "A política de cancelamento vai junto na confirmação, e o texto é seu: dá para editar.",
+        "No atendimento, o cartão <b>Sinal via Pix</b> mostra se está pendente ou recebido e cobra pelo WhatsApp "
+        "com um toque.",
+    ]:
+        y = bullet(c, M, y, t, W - 2 * M, SMALL) - 6
+    y -= 8
+    card(c, M, y, W - 2 * M, 66, fill=AREIA, stroke=None)
+    yy = para(c, "Lista de espera", M + 12, y - 11, W - 2 * M - 24, ITEM_T)
+    para(c, "Agenda cheia? Anote quem ficou esperando em <b>Agenda › Lista de espera</b>. Se um atendimento for "
+            "cancelado, a Sócia avisa pelo WhatsApp a primeira pessoa da lista que combina com aquele horário.",
+         M + 12, yy - 2, W - 2 * M - 24, SMALL)
+    footer(c, 10)
+
+
+def p_socia_sugere(c):
+    bg(c, CREME)
+    kicker(c, "A Sócia sugere")
+    y = title(c, [("Ela avisa.", False), ("Você decide.", True)], H - M - 34)
+    y = para(c, "A Sócia olha a sua agenda e o histórico das clientes e sugere o próximo passo. "
+                "Nada é enviado sem a sua aprovação.", M, y - 14, W - 2 * M, BODY_MUTED) - 16
+    for t in [
+        "<b>Resumo da manhã</b> (Início): quem vem hoje, quanto deve entrar, pendências, aniversários e o primeiro "
+        "horário livre do dia.",
+        "<b>Próximos retornos</b> (Início): quem está perto da data de voltar, pelo ritmo dela, para agendar antes "
+        "que vire sumida. Ao concluir um atendimento, o cartão <b>Próximo retorno</b> já sugere a data.",
+        "<b>Reativação de sumidas</b>: no Início e em <b>Clientes › Sumidas</b>, a Sócia sugere quem chamar e qual "
+        "horário livre oferecer. Você aprova o texto e só então a mensagem sai no WhatsApp. Às segundas, um aviso "
+        "no celular lembra das sumidas da semana.",
+        "<b>Meta do mês</b> (Financeiro): defina quanto quer faturar e acompanhe a barra de progresso, com o aviso "
+        "de quantos horários livres ainda cabem na semana.",
+        "<b>Cobrança com Pix</b> (Financeiro): no pagamento pendente, o botão <b>Cobrar</b> manda a mensagem com o "
+        "valor exato e a sua chave Pix, e registra quando foi cobrado.",
+        "<b>Avaliação no Google</b>: cadastre o link do seu negócio em <b>Configurações › Pix e avaliações</b> e, "
+        "depois do atendimento, a Sócia pede a avaliação pelo WhatsApp. Sem o link, nada é enviado.",
+    ]:
+        y = bullet(c, M, y, t, W - 2 * M, SMALL) - 7
+    footer(c, 11)
+
+
 def p_whatsapp(c):
     bg(c, CREME)
     kicker(c, "WhatsApp")
@@ -584,7 +653,7 @@ def p_whatsapp(c):
     para(c, "Use um número só para o negócio. As conversas pessoais ficam separadas e as suas clientes sempre "
             "sabem com quem estão falando.", M + 12, y - 24, W - 2 * M - 94,
          ParagraphStyle("tip", parent=BODY, fontName="Serif-Medium", fontSize=8.6, leading=12))
-    footer(c, 10)
+    footer(c, 12)
 
 
 def p_financeiro(c):
@@ -606,7 +675,7 @@ def p_financeiro(c):
     c.setFont("Serif-Italic", 6.2)
     c.setFillColor(MUTED)
     c.drawString(M, 52, "Telas com dados de exemplo.")
-    footer(c, 11)
+    footer(c, 13)
 
 
 def p_relatorios(c):
@@ -633,7 +702,7 @@ def p_relatorios(c):
         "Para incluir alguém, fale com o nosso suporte.",
     ]:
         y = bullet(c, M, y, t, W - 2 * M, SMALL) - 6
-    footer(c, 12)
+    footer(c, 14)
 
 
 def p_assinatura(c):
@@ -659,7 +728,7 @@ def p_assinatura(c):
     yy = para(c, "Fale com a gente", M + 14, y - 12, W - 2 * M - 28, ITEM_T)
     para(c, "WhatsApp: (31) 99919-1534<br/>E-mail: hivebeauty.suporte@gmail.com<br/>Atendimento em dias úteis.",
          M + 14, yy - 3, W - 2 * M - 28, BODY_MUTED)
-    footer(c, 13)
+    footer(c, 15)
 
 
 def p_contracapa(c):
@@ -677,7 +746,8 @@ def p_contracapa(c):
 
 
 PAGES = [p_capa, p_boas_vindas, p_primeiro_acesso, p_primeira_semana, p_inicio, p_agenda, p_atendimento,
-         p_editar, p_clientes, p_whatsapp, p_financeiro, p_relatorios, p_assinatura, p_contracapa]
+         p_editar, p_clientes, p_agendamento_online, p_socia_sugere, p_whatsapp, p_financeiro, p_relatorios,
+         p_assinatura, p_contracapa]
 
 
 def main():

@@ -23,13 +23,15 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <SettingsSaveProvider>
-      <div className="space-y-5 pb-4">
-        <Link href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
+      {/* No PC os cartões de configuração ficam em duas colunas; no celular
+          é a mesma coluna única de sempre (gap = space-y de antes). */}
+      <div className="grid gap-5 pb-4 lg:grid-cols-2 lg:items-start">
+        <Link href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800 lg:col-span-2">
           <ChevronLeft className="size-4" />
           Mais
         </Link>
 
-        <h1 className="page-title">Configurações</h1>
+        <h1 className="page-title lg:col-span-2">Configurações</h1>
 
         <AppearanceCard />
 
@@ -42,7 +44,7 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
         <SimultaneousCard />
 
         {/* WhatsApp: todas veem o status; conectar e desconectar só a administração */}
-        <Link href="/mais/configuracoes/whatsapp">
+        <Link href="/mais/configuracoes/whatsapp" className="block">
           <Card interactive className="flex items-center gap-3">
             <BrandIcon name="whatsapp" className="text-ink-700" />
             <div className="flex-1">
@@ -67,7 +69,9 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
 
         {/* Um botão Salvar único para as seções editáveis (nome, empresa,
             horários) — cada seção registra o próprio salvamento no provider. */}
-        <SettingsSaveButton />
+        <div className="lg:col-span-2">
+          <SettingsSaveButton />
+        </div>
       </div>
     </SettingsSaveProvider>
   );

@@ -261,3 +261,23 @@ test("ritmo afirmado só via helper e só com ritmo confiável — em todo o có
   assert.match(read("app/(app)/inicio/page.tsx"), /hasReliableRhythm/);
   assert.match(read("app/(app)/clientes/[id]/page.tsx"), /rhythmLabel/);
 });
+
+test("sem ritmo confiável, nenhuma tela afirma padrão nem estimativa", () => {
+  // Ficha: estimativa e "fora do padrão" só atrás do portão de confiabilidade;
+  // sem ritmo, o texto neutro é "Há N dias sem voltar".
+  const ficha = read("app/(app)/clientes/[id]/page.tsx");
+  assert.match(ficha, /hasReliableRhythm && \(/);
+  assert.match(ficha, /daysWithoutReturnLabel/);
+  // Lista de clientes: o título do alerta também respeita o portão.
+  const lista = read("app/(app)/clientes/page.tsx");
+  assert.match(lista, /hasReliableRhythm/);
+  assert.match(lista, /daysWithoutReturnLabel/);
+});
+
+test("cartão da cliente na lista navega no primeiro clique (âncora block)", () => {
+  // Âncora inline em volta do cartão fragmenta a área clicável e o toque
+  // nas bordas se perde; block faz o cartão inteiro ser o link. Os botões
+  // Aprovar/Descartar ficam fora do link, na sugestão abaixo do cartão.
+  const lista = read("app/(app)/clientes/page.tsx");
+  assert.match(lista, /<Link href=\{`\/clientes\/\$\{c\.id\}`\} className="block">/);
+});

@@ -340,7 +340,9 @@ export function FinanceiroContent() {
           <Skeleton className="h-24 w-full" />
         </div>
       ) : (
-        <>
+        // No PC os cartões se organizam em duas colunas; no celular é a
+        // mesma coluna única de sempre (gap = space-y de antes).
+        <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
           {/* Previsão (só para período que ainda não terminou) ------------ */}
           {forecast && periodHasFuture(range.end) && (
             <Card data-testid="forecast-period">
@@ -483,7 +485,7 @@ export function FinanceiroContent() {
           </Card>
 
           {/* Resultado --------------------------------------------------- */}
-          <Card className="!bg-ink-800 !text-cream">
+          <Card className="!bg-ink-800 !text-cream lg:col-span-2">
             <p className="text-xs text-cream/60">Resultado do período</p>
             <p className="mt-1 text-2xl font-semibold sm:text-3xl">{formatMoney(indicators?.resultado_caixa)}</p>
             <p className="mt-2 text-xs text-cream/50">
@@ -529,7 +531,7 @@ export function FinanceiroContent() {
           )}
 
           {/* Pendências ------------------------------------------------ */}
-          <Card>
+          <Card className="lg:col-span-2">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-ink-700">Pagamentos pendentes</h2>
               <Link href="/financeiro/receitas?status=pendente" className="text-xs font-medium text-ink-500 hover:text-ink-800">
@@ -575,7 +577,7 @@ export function FinanceiroContent() {
           </Card>
 
           {/* Atalhos ----------------------------------------------------- */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 lg:col-span-2">
             <Link href="/financeiro/receitas">
               <Card interactive className="flex items-center gap-3">
                 <BrandIcon name="receitas" className="text-ink-700" />
@@ -597,7 +599,7 @@ export function FinanceiroContent() {
               </Card>
             </Link>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

@@ -20,7 +20,7 @@ export default async function EditarDespesaPage({ params }: { params: Promise<{ 
     : (expense.expense_categories as { name: string } | null)?.name;
 
   return (
-    <div className="space-y-4 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-4 pb-4">
       <Link href="/financeiro/despesas" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
         <ChevronLeft className="size-4" />
         Despesas

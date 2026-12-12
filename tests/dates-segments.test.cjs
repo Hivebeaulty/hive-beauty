@@ -28,7 +28,7 @@ test("aniversário: 0 = hoje, conta certo e dá a volta no ano", () => {
 const NOW = new Date(2026, 9, 1);
 const daysAgo = (n) => new Date(NOW.getTime() - n * 86400000);
 
-test("segmentos: fora_do_padrao exige histórico e é subconjunto de sumidas", () => {
+test("segmentos: fora_do_padrao exige ritmo confiável e é subconjunto de sumidas", () => {
   // Vem a cada ~30 dias, última visita há 80 dias => passou de 1,5x (45)
   const late = rel.computeClientRelationship([daysAgo(140), daysAgo(110), daysAgo(80)], NOW);
   assert.equal(late.isOverdue, true);
@@ -42,6 +42,15 @@ test("segmentos: fora_do_padrao exige histórico e é subconjunto de sumidas", (
   assert.ok(segs.includes("recorrentes"));
   assert.ok(!segs.includes("fora_do_padrao") && !segs.includes("sumidas"));
 
+  // 2 visitas em dias seguidos, última há 57 dias: sumida, mas um único
+  // intervalo de 1 dia não é padrão — fora de "fora_do_padrao".
+  const weak = rel.computeClientRelationship([daysAgo(58), daysAgo(57)], NOW);
+  assert.equal(weak.isOverdue, true);
+  assert.equal(weak.hasReliableRhythm, false);
+  segs = rel.classifySegments(weak, null);
+  assert.ok(segs.includes("sumidas"));
+  assert.ok(!segs.includes("fora_do_padrao"));
+
   // 1 visita há 90 dias: regra fixa de 60 dias => sumida, mas SEM padrão próprio
   const one = rel.computeClientRelationship([daysAgo(90)], NOW);
   segs = rel.classifySegments(one, null);
@@ -52,6 +61,11 @@ test("segmentos: fora_do_padrao exige histórico e é subconjunto de sumidas", (
   const none = rel.computeClientRelationship([], NOW);
   segs = rel.classifySegments(none, null);
   assert.deepEqual(segs, ["todas", "novas"]);
+});
+
+test("sem ritmo confiável, o texto diz o fato — sem afirmar padrão", () => {
+  assert.equal(rel.daysWithoutReturnLabel(1), "Há 1 dia sem voltar");
+  assert.equal(rel.daysWithoutReturnLabel(57), "Há 57 dias sem voltar");
 });
 
 test("'inativas' deixou de ser segmento: é só a decisão manual da profissional (arquivada)", () => {

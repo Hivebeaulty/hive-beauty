@@ -303,8 +303,9 @@ export default function InicioPage() {
       if (days === 0) birthdaysTodayList.push({ id: c.id, name: (c as { name: string }).name });
       // Reagendamento preditivo (Onda 2, item 4): retorno estimado nos
       // próximos 7 dias, ainda no ritmo (não sumida) e sem nada agendado.
-      // Quem já passou do ritmo cai na lista de sumidas, não aqui.
-      if (rel.nextEstimatedDate && !rel.isOverdue && !futureBooked.has(c.id) && rel.avgIntervalDays !== null) {
+      // Quem já passou do ritmo cai na lista de sumidas, não aqui. Sem ritmo
+      // confiável (2 visitas) não há estimativa afirmável — fora da lista.
+      if (rel.nextEstimatedDate && !rel.isOverdue && !futureBooked.has(c.id) && rel.avgIntervalDays !== null && rel.hasReliableRhythm) {
         const ds = dateStrOf(rel.nextEstimatedDate);
         if (isRebookingDue(ds, now)) {
           rebookingDueList.push({
@@ -426,7 +427,11 @@ export default function InicioPage() {
         </Link>
       </div>
 
+      {/* No PC os cartões se organizam em duas colunas; no celular é a
+          mesma coluna única de sempre (gap = space-y de antes). */}
+      <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
       {/* HOJE: painel em destaque (indicadores) + agenda do dia ------------------ */}
+      <div className="lg:col-span-2">
       <TodaySummary
         loading={loading}
         canSeeFinance={canSeeFinance}
@@ -435,6 +440,7 @@ export default function InicioPage() {
         upcoming={upcomingCount}
         dateLabel={dateLabel}
       />
+      </div>
 
       {/* RESUMO DA MANHÃ (Onda 2, item 7) — só quando há algo a mostrar */}
       {!loading &&
@@ -444,6 +450,7 @@ export default function InicioPage() {
           birthdaysToday: birthdaysToday.length,
           firstGap: firstGapToday,
         }) && (
+          <div className="lg:col-span-2">
           <MorningSummary
             appointmentsToday={activeAppointments.slice(0, 3).map((a) => ({
               name: a.clients?.name ?? "Cliente",
@@ -459,6 +466,7 @@ export default function InicioPage() {
             birthdaysToday={birthdaysToday}
             firstGapLabel={firstGapToday ? `hoje às ${firstGapToday}` : null}
           />
+          </div>
         )}
 
       <Card>
@@ -692,11 +700,12 @@ export default function InicioPage() {
 
       {/* Empresa nova / dia tranquilo — evita sensação de tela "vazia" */}
       {!loading && activeAppointments.length === 0 && (month?.atendimentos_realizados ?? 0) === 0 && (
-        <div className="flex items-center gap-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-3 text-sm text-ink-500">
+        <div className="flex items-center gap-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-3 text-sm text-ink-500 lg:col-span-2">
           <Sparkles className="size-4 shrink-0 text-gold-500" />
           Comece agendando o primeiro atendimento do mês.
         </div>
       )}
+      </div>
     </div>
   );
 }
