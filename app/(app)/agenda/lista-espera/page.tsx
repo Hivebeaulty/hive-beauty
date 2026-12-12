@@ -135,7 +135,7 @@ export default function ListaEsperaPage() {
   const done = entries.filter((e) => e.status === "agendado" || e.status === "cancelado");
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
       <Link href="/agenda" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
         <ChevronLeft className="size-4" />
         Agenda

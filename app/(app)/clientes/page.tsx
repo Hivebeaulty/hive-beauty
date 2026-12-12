@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonListItem } from "@/components/ui/skeleton";
-import { birthdayLabel, normalizeSegmentParam, type ClientSegment } from "@/lib/hive/relationship";
+import { birthdayLabel, daysWithoutReturnLabel, normalizeSegmentParam, type ClientSegment } from "@/lib/hive/relationship";
 import { keepVisibleSelection } from "@/lib/hive/bulk-clients";
 import { ClientesBulkActions } from "@/components/clientes-bulk-actions";
 import { loadClientRows, type ClientRow } from "@/lib/hive/clients-data";
@@ -50,7 +50,7 @@ const SEGMENT_OPTIONS: { value: ClientSegment; label: string }[] = [
 const SEGMENT_HELP: Partial<Record<View, string>> = {
   novas: "Clientes com até 1 atendimento concluído.",
   recorrentes: "Clientes que voltam: 2 ou mais atendimentos, dentro do ritmo delas.",
-  sumidas: "Clientes ativas que passaram do tempo esperado sem voltar (60 dias quando ainda há pouco histórico). Quem você inativou fica na aba Inativas.",
+  sumidas: "Clientes ativas que passaram do tempo esperado sem voltar. Quem você inativou fica na aba Inativas.",
   fora_do_padrao: "Já passaram de 1,5 vez o intervalo médio entre as visitas delas.",
   aniversariantes: "Aniversário nos próximos 30 dias.",
   arquivadas: "Clientes que você inativou: não aparecem para agendamentos e não recebem mensagens automáticas. O histórico continua guardado; abra uma para reativar.",
@@ -358,8 +358,10 @@ export default function ClientesPage() {
           }
         />
       ) : (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+        // No PC a lista vira grade de duas colunas; no celular é a mesma
+        // coluna única de sempre (gap = space-y de antes).
+        <div className="grid gap-2 lg:grid-cols-2 lg:items-start lg:gap-3">
+          <div className="flex items-center justify-between gap-2 lg:col-span-2">
             <p className="text-xs font-medium text-ink-400">
               {filtered.length} cliente{filtered.length > 1 ? "s" : ""}
             </p>
@@ -413,7 +415,13 @@ export default function ClientesPage() {
                 <div className="flex shrink-0 items-center gap-2">
                   {c.archived_at && <Badge>Inativa</Badge>}
                   {!c.archived_at && c.isOverdue && (
-                    <span title="Sem retorno dentro do padrão dela">
+                    <span
+                      title={
+                        c.hasReliableRhythm
+                          ? "Sem retorno dentro do padrão dela"
+                          : daysWithoutReturnLabel(c.daysSinceLastVisit ?? 0)
+                      }
+                    >
                       <AlertCircle className="size-4 text-warning" />
                     </span>
                   )}
@@ -438,7 +446,12 @@ export default function ClientesPage() {
                 {selecting ? (
                   <label className="block cursor-pointer">{body}</label>
                 ) : (
-                  <Link href={`/clientes/${c.id}`}>{body}</Link>
+                  // block: a âncora cobre o cartão inteiro. Sem isso ela é
+                  // inline em volta de um bloco e o toque nas bordas do
+                  // cartão pode não navegar (primeiro clique "perdido").
+                  <Link href={`/clientes/${c.id}`} className="block">
+                    {body}
+                  </Link>
                 )}
                 {reactivation && (
                   <div className="mt-1.5">
@@ -457,12 +470,14 @@ export default function ClientesPage() {
             );
           })}
           {selecting && (
-            <ClientesBulkActions
-              selected={selectedClients}
-              inactiveView={view === "arquivadas"}
-              onClear={stopSelecting}
-              onDone={reload}
-            />
+            <div className="lg:col-span-2">
+              <ClientesBulkActions
+                selected={selectedClients}
+                inactiveView={view === "arquivadas"}
+                onClear={stopSelecting}
+                onDone={reload}
+              />
+            </div>
           )}
         </div>
       )}

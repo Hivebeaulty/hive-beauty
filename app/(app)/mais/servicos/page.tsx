@@ -159,7 +159,7 @@ export default function ServicosPage() {
           {grouped.map((g) => (
             <div key={g.id}>
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">{g.name}</h2>
-              <div className="space-y-2">
+              <div className="grid gap-2 lg:grid-cols-2 lg:gap-3">
                 {g.services.map((s) => {
                   const perf = performance.get(s.id);
                   return (

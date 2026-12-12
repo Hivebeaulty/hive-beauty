@@ -17,7 +17,7 @@ import { splitAppointments, appointmentServicesLabel } from "@/lib/hive/upcoming
 // formatado aqui precisa dizer o fuso do negócio, senão o histórico mostra
 // atendimentos 3h adiantados e datas viradas perto da meia-noite.
 const TZ = "America/Sao_Paulo";
-import { computeClientRelationship, daysUntilNextBirthday, birthdayLabel, rhythmLabel } from "@/lib/hive/relationship";
+import { computeClientRelationship, daysUntilNextBirthday, birthdayLabel, rhythmLabel, daysWithoutReturnLabel } from "@/lib/hive/relationship";
 import {
   Phone,
   Instagram,
@@ -288,20 +288,26 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
                         {rhythmLabel(relationship) ?? "ainda sem ritmo definido"}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-ink-400">Próximo retorno (estimado)</span>
-                      <span className={`font-semibold ${nextOverdue ? "text-warning" : "text-ink-800"}`}>
-                        {relationship.nextEstimatedDate!.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: TZ })}
-                      </span>
-                    </div>
-                    {nextOverdue && !relationship.isOverdue && (
-                      <div className="flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
-                        <AlertCircle className="size-3.5 shrink-0" />
-                        <span className="flex-1">O retorno estimado já passou.</span>
-                        <Link href={`/agenda/novo?cliente=${id}`} className="shrink-0 font-semibold underline">
-                          Agendar retorno
-                        </Link>
-                      </div>
+                    {/* Sem ritmo confiável não há estimativa afirmável: a data
+                        viria de um único intervalo. Só mostra com 3+ visitas. */}
+                    {relationship.hasReliableRhythm && (
+                      <>
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-ink-400">Próximo retorno (estimado)</span>
+                          <span className={`font-semibold ${nextOverdue ? "text-warning" : "text-ink-800"}`}>
+                            {relationship.nextEstimatedDate!.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: TZ })}
+                          </span>
+                        </div>
+                        {nextOverdue && !relationship.isOverdue && (
+                          <div className="flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
+                            <AlertCircle className="size-3.5 shrink-0" />
+                            <span className="flex-1">O retorno estimado já passou.</span>
+                            <Link href={`/agenda/novo?cliente=${id}`} className="shrink-0 font-semibold underline">
+                              Agendar retorno
+                            </Link>
+                          </div>
+                        )}
+                      </>
                     )}
                   </>
                 ) : (
@@ -310,7 +316,11 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
                 {relationship.isOverdue && (
                   <div className="flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
                     <AlertCircle className="size-3.5 shrink-0" />
-                    <span className="flex-1">Fora do padrão dela — pode ser um bom momento pra retomar contato.</span>
+                    <span className="flex-1">
+                      {relationship.hasReliableRhythm
+                        ? "Fora do padrão dela — pode ser um bom momento pra retomar contato."
+                        : `${daysWithoutReturnLabel(relationship.daysSinceLastVisit ?? 0)} — pode ser um bom momento pra retomar contato.`}
+                    </span>
                     <Link href={`/agenda/novo?cliente=${id}`} className="shrink-0 font-semibold underline">
                       Agendar retorno
                     </Link>

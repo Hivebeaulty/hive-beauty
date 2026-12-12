@@ -131,9 +131,9 @@ export function ReceitasContent() {
       ) : rows.length === 0 ? (
         <EmptyState icon={Receipt} title="Nenhum recebimento neste período" description="Ajuste o período ou o filtro de status." />
       ) : (
-        <div className="space-y-2">
+        <div className="grid gap-2 lg:grid-cols-2 lg:gap-3">
           {rows.map((r) => (
-            <Link key={r.id} href={`/financeiro/receitas/${r.id}`}>
+            <Link key={r.id} href={`/financeiro/receitas/${r.id}`} className="block">
               <Card interactive padding="sm" className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate font-medium text-ink-800">{r.clients?.name ?? "Recebimento avulso"}</p>

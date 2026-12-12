@@ -12,7 +12,7 @@ export default async function EditarClientePage({ params }: { params: Promise<{ 
   if (!client) notFound();
 
   return (
-    <div className="space-y-4 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-4 pb-4">
       <Link href={`/clientes/${id}`} className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
         <ChevronLeft className="size-4" />
         {client.name}

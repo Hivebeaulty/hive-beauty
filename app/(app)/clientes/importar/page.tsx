@@ -172,7 +172,7 @@ export default function ImportarClientesPage() {
   const selectedCount = rows.filter((r) => r.selected).length;
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
       <Link href="/clientes" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
         <ChevronLeft className="size-4" />
         Clientes

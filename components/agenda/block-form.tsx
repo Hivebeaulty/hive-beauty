@@ -236,7 +236,7 @@ export function BlockForm({ blockId }: { blockId?: string }) {
 
   if (!blockLoaded || (!profsLoaded && !ownAgendaOnly)) {
     return (
-      <div className="space-y-4" data-testid="block-loading">
+      <div className="mx-auto w-full max-w-3xl space-y-4" data-testid="block-loading">
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-11 w-full" />
         <Skeleton className="h-11 w-full" />
@@ -246,7 +246,7 @@ export function BlockForm({ blockId }: { blockId?: string }) {
   }
   if (notFound) {
     return (
-      <div className="space-y-4">
+      <div className="mx-auto w-full max-w-3xl space-y-4">
         <p className="py-10 text-center text-sm text-ink-500">Bloqueio não encontrado. Ele pode já ter sido removido.</p>
         <Button variant="secondary" className="w-full" onClick={() => goToAgenda(dayParam(new Date()))}>
           Voltar para a agenda
@@ -259,7 +259,7 @@ export function BlockForm({ blockId }: { blockId?: string }) {
     target === TEAM ? "toda a equipe" : professionals.find((p) => p.id === target)?.name ?? "a profissional escolhida";
 
   return (
-    <div className="space-y-5 pb-4" data-testid="block-form">
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4" data-testid="block-form">
       <div>
         <h1 className="page-title">{editing ? "Bloqueio de horário" : "Bloquear horário"}</h1>
         <p className="mt-1 text-sm text-ink-500">

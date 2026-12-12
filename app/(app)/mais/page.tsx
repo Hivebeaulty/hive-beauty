@@ -20,8 +20,8 @@ export default async function MaisPage() {
     <div className="space-y-6 pb-4">
       <h1 className="page-title">Mais</h1>
 
-      <div className="space-y-2">
-        <Link href="/mais/servicos">
+      <div className="grid gap-2 lg:grid-cols-2 lg:gap-3">
+        <Link href="/mais/servicos" className="block">
           <Card interactive className="flex items-center gap-3">
             <BrandIcon name="servicos" className="text-ink-700" />
             <div className="flex-1">
@@ -33,7 +33,7 @@ export default async function MaisPage() {
         </Link>
 
         {isAdmin && (
-          <Link href="/mais/relatorios">
+          <Link href="/mais/relatorios" className="block">
             <Card interactive className="flex items-center gap-3">
               <BrandIcon name="relatorios" className="text-ink-700" />
               <div className="flex-1">
@@ -46,7 +46,7 @@ export default async function MaisPage() {
         )}
 
         {isOwner && (
-          <Link href="/mais/assinatura">
+          <Link href="/mais/assinatura" className="block">
             <Card interactive className="flex items-center gap-3">
               <BrandIcon name="assinatura" className="text-ink-700" />
               <div className="flex-1">
@@ -58,7 +58,7 @@ export default async function MaisPage() {
           </Link>
         )}
 
-        <Link href="/mais/configuracoes">
+        <Link href="/mais/configuracoes" className="block">
           <Card interactive className="flex items-center gap-3">
             <BrandIcon name="configuracoes" className="text-ink-700" />
             <div className="flex-1">

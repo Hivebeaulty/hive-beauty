@@ -419,7 +419,7 @@ export default function AgendamentoDetalhePage() {
 
   if (loading) {
     return (
-      <div className="space-y-4">
+      <div className="mx-auto w-full max-w-3xl space-y-4">
         <Skeleton className="h-6 w-24" />
         <Skeleton className="h-24 w-full" />
         <Skeleton className="h-32 w-full" />
@@ -446,7 +446,7 @@ export default function AgendamentoDetalhePage() {
   const canDelete = canDeleteAppointment(role);
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
       <button
         onClick={() => router.back()}
         className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800"

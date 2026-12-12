@@ -181,7 +181,7 @@ export default function RelatoriosPage() {
       {loading ? (
         <p className="text-center text-sm text-ink-400">Carregando...</p>
       ) : data ? (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {CARDS.map((c) => {
             // Pendente: o valor do período (a RPC devolve o total em aberto).
             const value = c.key === "pendente" ? pendingSplit.inPeriod : Number(data[c.key]);

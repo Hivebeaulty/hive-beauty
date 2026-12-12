@@ -55,6 +55,16 @@ export function rhythmLabel(rel: Pick<ClientRelationship, "hasReliableRhythm" | 
   return `a cada ${daysLabel(rel.avgIntervalDays)}`;
 }
 
+/**
+ * "Há 57 dias sem voltar" — o fato, sem afirmar padrão. É o texto usado
+ * quando o ritmo não é confiável (hasReliableRhythm falso): dizer "fora do
+ * padrão dela" ou mostrar uma data estimada seria inventar um padrão a
+ * partir de um único intervalo.
+ */
+export function daysWithoutReturnLabel(days: number): string {
+  return `Há ${daysLabel(days)} sem voltar`;
+}
+
 // visitDates: datas de atendimentos CONCLUÍDOS de uma cliente, em qualquer ordem.
 export function computeClientRelationship(visitDates: (string | Date)[], now = new Date()): ClientRelationship {
   const sorted = visitDates.map((d) => new Date(d)).sort((a, b) => a.getTime() - b.getTime());
@@ -131,12 +141,14 @@ export function normalizeSegmentParam(param: string): string {
 //   sumidas         = passou do tempo esperado sem voltar. Usa o ritmo dela quando
 //                     há histórico (>= 2 visitas) e o prazo fixo de 60 dias quando
 //                     não há (comportamento original, preservado).
-//   fora_do_padrao  = subconjunto de "sumidas" com histórico SUFICIENTE: já passou
-//                     de 1,5x o intervalo médio entre as visitas DELA. É a lista
-//                     de maior confiança para uma futura mensagem de retorno.
+//   fora_do_padrao  = subconjunto de "sumidas" com RITMO CONFIÁVEL (3+ visitas):
+//                     já passou de 1,5x o intervalo médio entre as visitas DELA.
+//                     Com 2 visitas não há padrão afirmável — ela continua em
+//                     "sumidas", sem o rótulo de padrão. É a lista de maior
+//                     confiança para uma futura mensagem de retorno.
 export function classifySegments(rel: ClientRelationship, daysToNextBirthday: number | null): ClientSegment[] {
   const segs: ClientSegment[] = ["todas"];
-  if (rel.isOverdue && rel.hasEnoughHistory) segs.push("fora_do_padrao");
+  if (rel.isOverdue && rel.hasReliableRhythm) segs.push("fora_do_padrao");
   if (rel.isOverdue && rel.visitCount > 0) segs.push("sumidas");
   else if (rel.visitCount >= MIN_VISITS_FOR_FREQUENCY) segs.push("recorrentes");
   else if (rel.visitCount <= 1) segs.push("novas");

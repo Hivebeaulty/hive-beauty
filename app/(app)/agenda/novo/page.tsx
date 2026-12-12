@@ -512,7 +512,7 @@ export default function NovoAgendamentoPage() {
   // Confirmação visual depois de agendar.
   if (created) {
     return (
-      <div className="space-y-5 pb-4">
+      <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
         <div className="flex items-center gap-2.5">
           <CheckCircle2 className="size-6 text-success" />
           <h1 className="page-title">Agendamento confirmado</h1>
@@ -585,7 +585,7 @@ export default function NovoAgendamentoPage() {
   }
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
       <Link href="/agenda" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800">
         <ChevronLeft className="size-4" />
         Agenda

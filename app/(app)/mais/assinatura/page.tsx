@@ -89,7 +89,7 @@ export default function AssinaturaPage() {
 
   if (!isOwner) {
     return (
-      <div className="space-y-4">
+      <div className="mx-auto w-full max-w-3xl space-y-4">
         {back}
         <h1 className="page-title">Assinatura</h1>
         <Card>
@@ -102,7 +102,7 @@ export default function AssinaturaPage() {
   const summary = sub ? describeSubscription(sub) : null;
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
       {back}
       <h1 className="page-title">Assinatura</h1>
 
