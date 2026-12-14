@@ -9,7 +9,7 @@ export default async function EditarServicoPage({ params }: { params: Promise<{ 
   const supabase = await createClient();
   const { data: service } = await supabase
     .from("services")
-    .select("id, name, duration_minutes, price, active, service_categories(name)")
+    .select("id, name, duration_minutes, price, active, image_url, service_categories(name)")
     .eq("id", id)
     .maybeSingle();
 
@@ -41,6 +41,7 @@ export default async function EditarServicoPage({ params }: { params: Promise<{ 
           duration_minutes: service.duration_minutes,
           price: Number(service.price),
           active: service.active,
+          image_url: service.image_url ?? null,
         }}
         usage={{ done: done ?? 0, upcoming: upcoming ?? 0 }}
       />

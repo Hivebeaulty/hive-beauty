@@ -24,6 +24,7 @@ type Service = {
   price: number;
   active: boolean;
   category_id: string | null;
+  image_url: string | null;
 };
 type Category = { id: string; name: string; sort_order: number };
 
@@ -47,7 +48,7 @@ export default function ServicosPage() {
     Promise.all([
       supabase
         .from("services")
-        .select("id, name, duration_minutes, price, active, category_id")
+        .select("id, name, duration_minutes, price, active, category_id, image_url")
         .eq("company_id", companyId)
         .order("name"),
       supabase.from("service_categories").select("id, name, sort_order").eq("company_id", companyId).order("sort_order"),
@@ -165,7 +166,11 @@ export default function ServicosPage() {
                   return (
                     <Card key={s.id} padding="sm" className={`flex items-center justify-between gap-3 ${!s.active ? "opacity-60" : ""}`}>
                       <Link href={`/mais/servicos/${s.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                        <div className="min-w-0">
+                        {s.image_url && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={s.image_url} alt="" className="size-11 shrink-0 rounded-md object-cover" />
+                        )}
+                        <div className="min-w-0 flex-1">
                           <p className="truncate font-medium text-ink-800">{s.name}</p>
                           <p className="truncate text-xs text-ink-400">
                             {formatDuration(s.duration_minutes)}

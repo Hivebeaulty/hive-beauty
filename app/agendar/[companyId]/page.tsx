@@ -23,7 +23,7 @@ import { CheckCircle2, Clock, CalendarDays, MessageCircle, Copy } from "lucide-r
 const TZ = "America/Sao_Paulo";
 const SP_OFFSET = "-03:00"; // Brasília, sem horário de verão desde 2019
 
-type StudioService = { id: string; name: string; duration_minutes: number; price: number };
+type StudioService = { id: string; name: string; duration_minutes: number; price: number; image_url?: string | null };
 type StudioProfessional = { id: string; name: string };
 type Studio = {
   id: string;
@@ -476,6 +476,11 @@ export default function AgendarPage() {
             </option>
           ))}
         </Select>
+
+        {service?.image_url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={service.image_url} alt={service.name} className="h-44 w-full rounded-lg object-cover" />
+        )}
 
         {studio.professionals.length > 1 && (
           <Select label="Profissional" value={professionalId} onChange={(e) => setProfessionalId(e.target.value)}>

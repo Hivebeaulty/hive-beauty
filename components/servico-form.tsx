@@ -17,6 +17,7 @@ type ServiceFormData = {
   duration_minutes: number;
   price: number;
   active: boolean;
+  image_url?: string | null;
 }
 
 /** Uso do serviço (só na edição): valores e horários dos atendimentos antigos não mudam. */
@@ -35,6 +36,9 @@ export function ServicoForm({ initial, usage }: { initial?: ServiceFormData; usa
   const [duration, setDuration] = useState(initial?.duration_minutes ?? 60);
   const [price, setPrice] = useState(initial?.price ?? 0);
   const [active, setActive] = useState(initial?.active ?? true);
+  const [imageUrl, setImageUrl] = useState<string | null>(initial?.image_url ?? null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(initial?.image_url ?? null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +71,22 @@ export function ServicoForm({ initial, usage }: { initial?: ServiceFormData; usa
     return created.id;
   }
 
+  function handleImageChange(file: File | null) {
+    setImageFile(file);
+    if (file) setImagePreview(URL.createObjectURL(file));
+  }
+
+  async function uploadImage(supabase: ReturnType<typeof createClient>): Promise<string | null> {
+    if (!imageFile) return imageUrl;
+    const ext = imageFile.name.split(".").pop()?.toLowerCase() || "jpg";
+    const path = `${companyId}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabase.storage.from("service-images").upload(path, imageFile, {
+      contentType: imageFile.type || undefined,
+    });
+    if (error) throw error;
+    return supabase.storage.from("service-images").getPublicUrl(path).data.publicUrl;
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -75,6 +95,7 @@ export function ServicoForm({ initial, usage }: { initial?: ServiceFormData; usa
 
     try {
       const category_id = await resolveCategoryId(supabase);
+      const image_url = await uploadImage(supabase);
       const payload = {
         company_id: companyId,
         category_id,
@@ -82,6 +103,7 @@ export function ServicoForm({ initial, usage }: { initial?: ServiceFormData; usa
         duration_minutes: duration,
         price,
         active,
+        image_url,
       };
 
       // Importante: isso NUNCA toca em appointments já criados. price e
@@ -149,6 +171,36 @@ export function ServicoForm({ initial, usage }: { initial?: ServiceFormData; usa
           valores e horários deles. Mudar o nome atualiza também como o serviço aparece nos atendimentos antigos.
         </p>
       )}
+
+      {/* Imagem do procedimento (opcional): mostra o resultado para a
+          cliente escolher, inclusive no agendamento online. */}
+      <div className="rounded-lg border border-ink-100 p-4">
+        <p className="text-sm font-medium text-ink-800">Foto do procedimento (opcional)</p>
+        <p className="mt-0.5 text-xs text-ink-400">Aparece na lista de serviços e na página de agendamento online.</p>
+        {imagePreview ? (
+          <div className="mt-3 flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={imagePreview} alt="" className="h-20 w-20 shrink-0 rounded-md object-cover" />
+            <div className="flex flex-col gap-2">
+              <label className="cursor-pointer text-sm font-medium text-ink-700 underline">
+                Trocar foto
+                <input type="file" accept="image/*" className="hidden"
+                  onChange={(e) => handleImageChange(e.target.files?.[0] ?? null)} />
+              </label>
+              <button type="button" className="text-left text-sm text-danger"
+                onClick={() => { setImageFile(null); setImageUrl(null); setImagePreview(null); }}>
+                Remover foto
+              </button>
+            </div>
+          </div>
+        ) : (
+          <label className="mt-3 inline-block cursor-pointer rounded-md border border-ink-200 px-3 py-2 text-sm font-medium text-ink-700">
+            Adicionar foto
+            <input type="file" accept="image/*" className="hidden"
+              onChange={(e) => handleImageChange(e.target.files?.[0] ?? null)} />
+          </label>
+        )}
+      </div>
 
       {/* Prévia — "informação operacional", não só campos soltos */}
       {name && (
