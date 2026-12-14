@@ -11,13 +11,13 @@ import { OnlineBookingCard } from "@/components/settings/online-booking-card";
 import { DepositCard } from "@/components/settings/deposit-card";
 import { TeamCard } from "@/components/settings/team-card";
 import { Card } from "@/components/ui/card";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import { BrandIcon } from "@/components/ui/brand-illustration";
 import { AppearanceCard } from "@/components/settings/appearance-card";
 
 import { SettingsSaveProvider, SettingsSaveButton } from "@/components/settings/settings-save";
 
-export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
+export function ConfiguracoesContent({ isAdmin, isOwner }: { isAdmin: boolean; isOwner: boolean }) {
   const { companyId, memberId } = useCompany();
 
   return (
@@ -59,6 +59,22 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
             <ChevronRight className="size-4 shrink-0 text-ink-300" />
           </Card>
         </a>
+        {/* Muse: só a dona gera/revoga a chave de conexão (0065).
+            Âncora comum pelo mesmo motivo do card do WhatsApp acima. */}
+        {isOwner && (
+          <a href="/mais/configuracoes/Muse" className="block cursor-pointer">
+            <Card interactive className="flex items-center gap-3">
+              <Sparkles className="size-6 shrink-0 text-ink-700" />
+              <div className="flex-1">
+                <p className="font-semibold text-ink-800">Muse</p>
+                <p className="text-sm text-ink-400">
+                  Conecte a Sócia ao seu Muse e converse com o seu negócio.
+                </p>
+              </div>
+              <ChevronRight className="size-4 shrink-0 text-ink-300" />
+            </Card>
+          </a>
+        )}
         {isAdmin && (
           <>
             <CompanyNameCard companyId={companyId} />
