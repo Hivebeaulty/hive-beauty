@@ -14,5 +14,5 @@ export default async function ConfiguracoesPage() {
   if (!membership) redirect("/mais");
   const isAdmin = membership.role === "owner" || membership.role === "admin";
 
-  return <ConfiguracoesContent isAdmin={isAdmin} />;
+  return <ConfiguracoesContent isAdmin={isAdmin} isOwner={membership.role === "owner"} />;
 }
