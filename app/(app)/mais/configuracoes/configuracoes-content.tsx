@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCompany } from "@/components/company-provider";
 import { ProfileNameCard } from "@/components/settings/profile-name-card";
 import { PushAlertsCard } from "@/components/settings/push-alerts-card";
@@ -26,10 +25,10 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
       {/* No PC os cartões de configuração ficam em duas colunas; no celular
           é a mesma coluna única de sempre (gap = space-y de antes). */}
       <div className="grid grid-cols-1 gap-5 pb-4 lg:grid-cols-2 lg:items-start">
-        <Link href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800 lg:col-span-2">
+        <a href="/mais" className="flex items-center gap-1 text-sm font-medium text-ink-500 hover:text-ink-800 lg:col-span-2">
           <ChevronLeft className="size-4" />
           Mais
-        </Link>
+        </a>
 
         <h1 className="page-title lg:col-span-2">Configurações</h1>
 
@@ -43,8 +42,12 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
         {/* Mais de uma cliente no mesmo horário: pessoal, desligado por padrão (0053) */}
         <SimultaneousCard />
 
-        {/* WhatsApp: todas veem o status; conectar e desconectar só a administração */}
-        <Link href="/mais/configuracoes/whatsapp" className="block">
+        {/* WhatsApp: todas veem o status; conectar e desconectar só a administração.
+            Âncora comum (não next/link): em 14/12/2026 o clique neste card não
+            navegava em produção — a navegação client-side da tela de
+            Configurações falhava e a profissional não conseguia conectar o
+            WhatsApp. A âncora navega mesmo se a hidratação da página falhar. */}
+        <a href="/mais/configuracoes/whatsapp" className="block cursor-pointer">
           <Card interactive className="flex items-center gap-3">
             <BrandIcon name="whatsapp" className="text-ink-700" />
             <div className="flex-1">
@@ -55,7 +58,7 @@ export function ConfiguracoesContent({ isAdmin }: { isAdmin: boolean }) {
             </div>
             <ChevronRight className="size-4 shrink-0 text-ink-300" />
           </Card>
-        </Link>
+        </a>
         {isAdmin && (
           <>
             <CompanyNameCard companyId={companyId} />
