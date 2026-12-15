@@ -62,7 +62,7 @@ export function ConfiguracoesContent({ isAdmin, isOwner }: { isAdmin: boolean; i
         {/* Muse: só a dona gera/revoga a chave de conexão (0065).
             Âncora comum pelo mesmo motivo do card do WhatsApp acima. */}
         {isOwner && (
-          <a href="/mais/configuracoes/Muse" className="block cursor-pointer">
+          <a href="/mais/configuracoes/claude" className="block cursor-pointer">
             <Card interactive className="flex items-center gap-3">
               <Sparkles className="size-6 shrink-0 text-ink-700" />
               <div className="flex-1">
