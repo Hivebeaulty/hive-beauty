@@ -1,4 +1,4 @@
-# Gera public/guia-socia.pdf (A5, 16 páginas) com a identidade da Sócia.
+# Gera public/guia-socia.pdf (A5, 17 páginas) com a identidade da Sócia.
 #
 # Uso (na raiz do repositório):
 #   pip install reportlab fonttools brotli pillow cairosvg
@@ -270,7 +270,8 @@ TOC = [
     ("Primeiro acesso", 3), ("Sua primeira semana", 4), ("Início e previsão de faturamento", 5), ("Agenda", 6),
     ("Atendimento, passo a passo", 7), ("Editar um atendimento", 8), ("Clientes", 9),
     ("Agendamento online e sinal", 10), ("A Sócia sugere", 11), ("WhatsApp", 12),
-    ("Financeiro", 13), ("Relatórios e configurações", 14), ("Assinatura e suporte", 15),
+    ("Financeiro", 13), ("Relatórios e configurações", 14),
+    ("Converse com a Sócia pelo Muse", 15), ("Assinatura e suporte", 16),
 ]
 
 
@@ -340,7 +341,8 @@ def p_primeira_semana(c):
     y = para(c, "Faça nesta ordem. Leva menos de uma hora, e depois disso o dia a dia fica no automático.",
              M, y - 14, W - 2 * M, BODY_MUTED) - 14
     items = [
-        ("Cadastre seus serviços", "<b>Mais › Serviços</b>: nome, duração e valor de cada um."),
+        ("Cadastre seus serviços", "<b>Mais › Serviços</b>: nome, duração, valor e, se quiser, uma foto do "
+                                   "procedimento (opcional)."),
         ("Ajuste seu horário", "<b>Mais › Configurações › Horário de funcionamento</b>."),
         ("Traga suas clientes", "<b>Clientes ›</b> ícone de importar: use os contatos do celular (.vcf) ou uma planilha (.csv)."),
         ("Conecte o WhatsApp", "<b>Mais › Configurações › WhatsApp › Conectar WhatsApp</b> (passo a passo na página 12)."),
@@ -563,7 +565,8 @@ def p_agendamento_online(c):
     for t in [
         "Ligue <b>Permitir agendamento online</b> em <b>Configurações › Agendamento online</b> e copie o seu link.",
         "Cole o link na bio do Instagram ou mande no WhatsApp. A cliente escolhe o serviço, a profissional e um "
-        "horário livre, sem precisar criar conta.",
+        "horário livre, sem precisar criar conta. Se o serviço tiver foto do procedimento, ela aparece "
+        "nesta página, e a cliente vê o resultado antes de marcar.",
         "O horário marcado já entra na sua Agenda, respeitando o seu horário de funcionamento.",
         "Desligou? O link para de funcionar e nada muda na sua rotina.",
     ]:
@@ -697,12 +700,63 @@ def p_relatorios(c):
         "<b>Aparência</b>: tema claro, escuro ou automático (segue o celular).",
         "<b>Como você quer ser chamada</b>: o nome da saudação e da assinatura das mensagens.",
         "<b>WhatsApp</b>: conexão e mensagens automáticas.",
+        "<b>Muse</b>: conexão para conversar com o seu negócio (página 15).",
         "<b>Nome da empresa</b> e <b>horário de funcionamento</b>: os horários em que você atende.",
         "<b>Equipe</b>: a função de cada pessoa (Administradora, Profissional ou Recepção) e o acesso de quem saiu. "
         "Para incluir alguém, fale com o nosso suporte.",
     ]:
         y = bullet(c, M, y, t, W - 2 * M, SMALL) - 6
     footer(c, 14)
+
+
+def p_claude(c):
+    bg(c, CREME)
+    kicker(c, "Converse com a Sócia pelo Muse")
+    y = title(c, [("Seu negócio, numa", False), ("conversa.", True)], H - M - 34)
+    y = para(c, "Conecte a Sócia ao seu Muse e converse com o seu negócio: pergunte quem está agendada amanhã, "
+                "quanto entrou na semana, ou peça para marcar um horário — inclusive pelo WhatsApp.",
+             M, y - 14, W - 2 * M, BODY_MUTED) - 16
+    card(c, M, y, W - 2 * M, 112, fill=AREIA, stroke=None)
+    yy = para(c, "Para conectar", M + 12, y - 11, W - 2 * M - 24, ITEM_T) - 4
+    for i, t in enumerate([
+        "Na Sócia: <b>Mais › Configurações › Muse › Gerar chave de conexão</b>. "
+        "Só a dona do negócio gera a chave.",
+        "A chave aparece <b>uma vez só</b>: copie na hora e guarde com cuidado, como uma senha.",
+        "No seu Muse, peça para conectar a Sócia e cole a chave na <b>página segura de conexão</b> que ele "
+        "apresenta. Nunca mande a chave numa conversa de chat.",
+    ], 1):
+        c.setFont("Serif-SemiBold", 8)
+        c.setFillColor(DOURADO_T)
+        c.drawString(M + 12, yy - 9, str(i))
+        yy = para(c, t, M + 24, yy, W - 2 * M - 36, SMALL) - 4
+    y -= 126
+    kicker(c, "Peça do seu jeito", y)
+    y -= 14
+    for t in [
+        "<b>“Quais os próximos agendamentos essa semana?”</b> Agenda e horários livres.",
+        "<b>“Quanto entrou esse mês?”</b> O resumo do seu financeiro.",
+        "<b>“Quem são minhas clientes sumidas?”</b> Quem não aparece há um tempo.",
+        "<b>“Marca a Amanda quinta às 14h”</b> Ele confirma com você antes de criar ou cancelar qualquer "
+        "horário, e avisa se bater com outro atendimento.",
+    ]:
+        y = bullet(c, M, y, t, W - 2 * M, SMALL) - 6
+    y -= 8
+    card(c, M, y, W - 2 * M, 82, fill=BRANCO)
+    yy = para(c, "Você continua no controle", M + 12, y - 11, W - 2 * M - 24, ITEM_T)
+    para(c, "O Muse não envia mensagem para cliente, não altera preço, Pix, WhatsApp nem assinatura, e não apaga "
+            "registros. Para desconectar, volte em <b>Configurações › Muse</b> e toque em <b>Desconectar</b>: a "
+            "chave deixa de funcionar na hora. Gerar uma nova chave substitui a anterior.",
+         M + 12, yy - 2, W - 2 * M - 24, SMALL)
+    y -= 94
+    card(c, M, y, W - 2 * M, 78, fill=BRANCO)
+    circle_illustration(c, W - M - 40, y - 39, 28)
+    c.setFont("Serif-SemiBold", 6.6)
+    c.setFillColor(DOURADO_T)
+    c.drawString(M + 12, y - 16, " ".join("DICA"))
+    para(c, "Para testar a conexão, pergunte: “Quem está agendada amanhã?” Se ele responder com a sua "
+            "agenda, está tudo certo.", M + 12, y - 24, W - 2 * M - 94,
+         ParagraphStyle("tip2", parent=BODY, fontName="Serif-Medium", fontSize=8.6, leading=12))
+    footer(c, 15)
 
 
 def p_assinatura(c):
@@ -728,7 +782,7 @@ def p_assinatura(c):
     yy = para(c, "Fale com a gente", M + 14, y - 12, W - 2 * M - 28, ITEM_T)
     para(c, "WhatsApp: (31) 99919-1534<br/>E-mail: hivebeauty.suporte@gmail.com<br/>Atendimento em dias úteis.",
          M + 14, yy - 3, W - 2 * M - 28, BODY_MUTED)
-    footer(c, 15)
+    footer(c, 16)
 
 
 def p_contracapa(c):
@@ -747,7 +801,7 @@ def p_contracapa(c):
 
 PAGES = [p_capa, p_boas_vindas, p_primeiro_acesso, p_primeira_semana, p_inicio, p_agenda, p_atendimento,
          p_editar, p_clientes, p_agendamento_online, p_socia_sugere, p_whatsapp, p_financeiro, p_relatorios,
-         p_assinatura, p_contracapa]
+         p_claude, p_assinatura, p_contracapa]
 
 
 def main():
