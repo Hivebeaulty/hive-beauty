@@ -127,3 +127,15 @@ test("migration 0065: hash, uma ativa por empresa, RLS sem policy pública", () 
   assert.doesNotMatch(migration, /create policy/);
   assert.doesNotMatch(migration, /\bkey text\b/);
 });
+
+test("card Configurações › Muse aponta para a rota minúscula existente", () => {
+  const content = fs.readFileSync(
+    path.join(__dirname, "..", "app/(app)/mais/configuracoes/configuracoes-content.tsx"),
+    "utf8"
+  );
+  assert.match(content, /href="\/mais\/configuracoes\/claude"/);
+  assert.doesNotMatch(content, /\/mais\/configuracoes\/Muse/);
+  assert.ok(
+    fs.existsSync(path.join(__dirname, "..", "app/(app)/mais/configuracoes/claude/page.tsx"))
+  );
+});
