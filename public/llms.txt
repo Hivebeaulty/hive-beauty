@@ -16,7 +16,7 @@
   disponíveis e dos parâmetros. Siga essa descrição.
 - A chave deve ser pedida pelo cartão seguro de conexão do assistente.
   Nunca peça a chave em conversa de chat.
-- Página pública de instruções: https://sou-socia.vercel.app/Muse
+- Página pública de instruções: https://sou-socia.vercel.app/claude
 
 ## O que a integração faz
 

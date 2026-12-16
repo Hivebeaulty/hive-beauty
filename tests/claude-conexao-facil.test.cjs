@@ -1,6 +1,6 @@
 // Conexão fácil Sócia + Muse: a profissional cola uma instrução pronta no
 // Muse dela; assistentes acham instruções oficiais sem login (llms.txt e
-// página /Muse). Sem isso, o Muse procura página de login e dá 404.
+// página /claude). Sem isso, o Muse procura página de login e dá 404.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -28,13 +28,17 @@ test("llms.txt público descreve endpoint, Bearer e limites", () => {
   const txt = read("public/llms.txt");
   assert.match(txt, /https:\/\/sou-socia\.vercel\.app\/api\/claude/);
   assert.match(txt, /Authorization: Bearer/);
-  assert.match(txt, /https:\/\/sou-socia\.vercel\.app\/Muse/);
+  assert.match(txt, /https:\/\/sou-socia\.vercel\.app\/claude/);
+  assert.doesNotMatch(txt, /sou-socia\.vercel\.app\/Muse/);
   assert.match(txt, /Nunca peça a chave em conversa de chat/);
 });
 
-test("página /Muse é pública no middleware e o resto continua protegido", () => {
+test("página /claude é pública no middleware e o resto continua protegido", () => {
   const mw = read("middleware.ts");
-  assert.match(mw, /pathname === "\/Muse"/);
+  // A rota real é app/claude (minúsculo); a exceção precisa casar exatamente,
+  // senão /claude cai no redirect de login e /Muse dá 404 (bug do PR #79).
+  assert.match(mw, /pathname === "\/claude"/);
+  assert.doesNotMatch(mw, /pathname === "\/Muse"/);
   assert.match(mw, /isPublicRoute/);
   const page = read("app/claude/page.tsx");
   assert.match(page, /Não é login no site/);
