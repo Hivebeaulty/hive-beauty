@@ -722,8 +722,9 @@ def p_claude(c):
         "Na Sócia: <b>Mais › Configurações › Muse › Gerar chave de conexão</b>. "
         "Só a dona do negócio gera a chave.",
         "A chave aparece <b>uma vez só</b>: copie na hora e guarde com cuidado, como uma senha.",
-        "No seu Muse, peça para conectar a Sócia e cole a chave na <b>página segura de conexão</b> que ele "
-        "apresenta. Nunca mande a chave numa conversa de chat.",
+        "Na mesma tela, toque em <b>Copiar instrução para a Muse</b> e cole a instrução no seu Muse. "
+        "Ele apresenta a <b>página segura de conexão</b>: cole a chave lá. Nunca mande a chave numa "
+        "conversa de chat.",
     ], 1):
         c.setFont("Serif-SemiBold", 8)
         c.setFillColor(DOURADO_T)

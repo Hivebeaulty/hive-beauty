@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, Copy, Check, Sparkles } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { CLAUDE_INSTRUCAO_CONEXAO } from "@/lib/hive/claude-instrucao";
 
 type Status = { conectada: boolean; criada_em: string | null; ultimo_uso: string | null };
 
@@ -21,6 +22,7 @@ export function ClaudeContent() {
   const [status, setStatus] = useState<Status | null>(null);
   const [chave, setChave] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
+  const [instrucaoCopiada, setInstrucaoCopiada] = useState(false);
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -62,6 +64,13 @@ export function ClaudeContent() {
     if (!chave) return;
     await navigator.clipboard.writeText(chave);
     setCopiado(true);
+  }
+
+  // A instrução ensina o Muse a conectar pela API (sem a chave no texto —
+  // ela vai só no cartão seguro). Sem ela, o Muse procura login e dá 404.
+  async function copiarInstrucao() {
+    await navigator.clipboard.writeText(CLAUDE_INSTRUCAO_CONEXAO);
+    setInstrucaoCopiada(true);
   }
 
   return (
@@ -119,9 +128,9 @@ export function ClaudeContent() {
               </Button>
             </div>
             <ol className="list-decimal space-y-1 pl-5 text-sm text-ink-500">
-              <li>No seu Muse, peça para conectar a Sócia.</li>
-              <li>Ele abre a página segura de conexão — cole a chave lá.</li>
-              <li>Teste perguntando: “Quem está agendada amanhã?”</li>
+              <li>Toque em “Copiar instrução para a Muse”, aqui embaixo.</li>
+              <li>Cole a instrução no seu Muse — ele abre a página segura de conexão.</li>
+              <li>Cole a chave lá e teste: “Quais são meus agendamentos dessa semana?”</li>
             </ol>
             <Button variant="secondary" onClick={desconectar} disabled={busy}>
               Desconectar
@@ -142,6 +151,19 @@ export function ClaudeContent() {
           </>
         )}
         {erro && <p className="text-sm text-red-600">{erro}</p>}
+      </Card>
+
+      <Card className="space-y-3">
+        <p className="font-semibold text-ink-800">Conectar em 2 passos</p>
+        <p className="text-sm text-ink-500">
+          Copie a instrução pronta e cole no seu Muse. Ela ensina o Muse a conectar do jeito
+          certo — a sua chave não vai no texto, ela é colada só na página segura que ele
+          apresenta.
+        </p>
+        <Button variant="secondary" onClick={copiarInstrucao}>
+          {instrucaoCopiada ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {instrucaoCopiada ? "Instrução copiada" : "Copiar instrução para a Muse"}
+        </Button>
       </Card>
     </div>
   );
