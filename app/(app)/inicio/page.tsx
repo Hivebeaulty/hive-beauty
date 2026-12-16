@@ -7,7 +7,8 @@ import { subDays, format, startOfWeek, addDays as addDaysFns } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
 import { getPeriodRange, periodBoundsISO, toSaoPauloDate } from "@/lib/hive/period";
-import { formatMoney, greetingForHour } from "@/lib/hive/format";
+import { greetingForHour } from "@/lib/hive/format";
+import { useMoneyFormatter } from "@/components/money-privacy";
 import { resolveGreetingName } from "@/lib/hive/display-name";
 import { computeClientRelationship, daysLabel, daysUntilNextBirthday } from "@/lib/hive/relationship";
 import { dateStrOf, isRebookingDue, rebookingDateLabel } from "@/lib/hive/rebooking";
@@ -99,6 +100,7 @@ type InicioSnapshot = {
 };
 
 export default function InicioPage() {
+  const formatMoney = useMoneyFormatter();
   const { companyId, role } = useCompany();
   const canSeeFinance = role === "owner" || role === "admin";
 

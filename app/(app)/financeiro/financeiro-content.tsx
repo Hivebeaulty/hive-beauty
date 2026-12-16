@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCompany } from "@/components/company-provider";
 import { getPeriodRange, periodBoundsISO, PERIOD_LABEL, toSaoPauloDate, type Period } from "@/lib/hive/period";
 import { expenseEffectiveDate, isWithinPeriod, pendingReference, shortDateBR, splitPendingByPeriod } from "@/lib/hive/finance";
-import { formatMoney } from "@/lib/hive/format";
+import { MoneyPrivacyToggle, useMoneyFormatter } from "@/components/money-privacy";
 import { buildChargeMessage, chargeSendKey } from "@/lib/hive/charge-message";
 import { sendErrorMessage } from "@/lib/hive/upcoming-message";
 import { loadWeekGaps } from "@/lib/hive/gaps";
@@ -70,6 +70,7 @@ function serviceName(s: ApptRow["services"]) {
 }
 
 export function FinanceiroContent() {
+  const formatMoney = useMoneyFormatter();
   const { companyId } = useCompany();
   const toast = useToast();
   const [period, setPeriod] = useState<Period>("mes");
@@ -292,7 +293,8 @@ export function FinanceiroContent() {
       <PageHeader
         title="Financeiro"
         actions={
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
+            <MoneyPrivacyToggle />
             <Link href="/financeiro/despesas/novo">
               <Button size="sm" variant="secondary">
                 <Plus className="size-4" />

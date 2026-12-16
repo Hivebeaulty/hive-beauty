@@ -1,7 +1,9 @@
+"use client";
+
 // Rankings do período (relatórios). Só apresentação: os números vêm de
 // buildRankings (lib/hive/rankings.ts), sobre os atendimentos concluídos.
 import { Card } from "@/components/ui/card";
-import { formatMoney } from "@/lib/hive/format";
+import { useMoneyFormatter } from "@/components/money-privacy";
 import { topBy, type ClientRank, type ServiceRank } from "@/lib/hive/rankings";
 
 type Item = { id: string; name: string; value: number; main: string; detail?: string };
@@ -37,6 +39,7 @@ const plural = (n: number, s: string, p: string) => `${n} ${n === 1 ? s : p}`;
 const dateBR = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 
 export function Rankings({ services, clients }: { services: ServiceRank[]; clients: ClientRank[] }) {
+  const formatMoney = useMoneyFormatter();
   if (services.length === 0) {
     return <p className="text-center text-sm text-ink-400">Nenhum atendimento concluído neste período para montar os rankings.</p>;
   }
