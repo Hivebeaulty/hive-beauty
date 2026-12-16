@@ -1,3 +1,5 @@
+"use client";
+
 // Painel "Hoje" do início: o ponto de foco da tela (cartão em cacau).
 // Só apresentação — a página busca os números e passa por props.
 //
@@ -8,7 +10,7 @@
 // Sem quem veja o financeiro: só as duas contagens, lado a lado.
 import { Card } from "@/components/ui/card";
 import { Stat } from "@/components/ui/stat";
-import { formatMoney } from "@/lib/hive/format";
+import { MoneyPrivacyToggle, useMoneyFormatter } from "@/components/money-privacy";
 import { UPCOMING_DAYS } from "@/lib/hive/dashboard";
 import { cn } from "@/lib/utils";
 
@@ -31,11 +33,15 @@ function Placeholder({ wide }: { wide?: boolean }) {
 }
 
 export function TodaySummary({ loading, canSeeFinance, received, appointmentsToday, upcoming, dateLabel }: TodaySummaryProps) {
+  const formatMoney = useMoneyFormatter();
   return (
     <Card tone="feature" className="p-5 sm:p-6" data-testid="today-summary">
       <div className="mb-5 flex items-baseline justify-between gap-3">
         <h2 className="text-sm font-semibold text-feature-ink">Hoje</h2>
-        <span className="truncate text-xs text-feature-soft">{dateLabel.charAt(0).toUpperCase() + dateLabel.slice(1)}</span>
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="truncate text-xs text-feature-soft">{dateLabel.charAt(0).toUpperCase() + dateLabel.slice(1)}</span>
+          {canSeeFinance && <MoneyPrivacyToggle onDark className="-my-2" />}
+        </span>
       </div>
 
       <div

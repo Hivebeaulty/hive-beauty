@@ -1,9 +1,11 @@
+"use client";
+
 // Onda 2, item 7 — Resumo da manhã: um card compacto, só apresentação.
 // A página Início busca os números e passa por props; aqui não há regra nova.
 // Cada linha só aparece quando há algo a mostrar.
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
-import { formatMoney } from "@/lib/hive/format";
+import { useMoneyFormatter } from "@/components/money-privacy";
 import { CalendarClock, Wallet, Cake, Clock3, ArrowRight } from "lucide-react";
 
 export type MorningSummaryProps = {
@@ -23,6 +25,7 @@ export function MorningSummary({
   birthdaysToday,
   firstGapLabel,
 }: MorningSummaryProps) {
+  const formatMoney = useMoneyFormatter();
   const shown = appointmentsToday.slice(0, 3);
   const extra = appointmentsTodayTotal - shown.length;
   return (

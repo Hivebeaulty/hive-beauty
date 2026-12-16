@@ -7,7 +7,7 @@ import { useCompany } from "@/components/company-provider";
 import { getPeriodRange, periodBoundsISO, PERIOD_LABEL, type Period } from "@/lib/hive/period";
 import { buildRankings, type ClientRank, type RankingRow, type ServiceRank } from "@/lib/hive/rankings";
 import { Rankings } from "@/components/reports/rankings";
-import { formatMoney } from "@/lib/hive/format";
+import { MoneyPrivacyToggle, useMoneyFormatter } from "@/components/money-privacy";
 import { splitPendingByPeriod } from "@/lib/hive/finance";
 import { toCSV } from "@/lib/hive/csv";
 import { Card } from "@/components/ui/card";
@@ -49,6 +49,7 @@ const CARDS: { key: keyof Indicators; label: string; money?: boolean }[] = [
 const PERIOD_OPTIONS: Period[] = ["hoje", "semana", "mes", "mes_anterior"];
 
 export default function RelatoriosPage() {
+  const formatMoney = useMoneyFormatter();
   const { companyId } = useCompany();
   const [period, setPeriod] = useState<Period>("mes");
   const [data, setData] = useState<Indicators | null>(null);
@@ -155,7 +156,10 @@ export default function RelatoriosPage() {
         Mais
       </Link>
 
-      <h1 className="page-title">Relatórios</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="page-title">Relatórios</h1>
+        <MoneyPrivacyToggle />
+      </div>
 
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-wrap gap-1.5 pb-1">
