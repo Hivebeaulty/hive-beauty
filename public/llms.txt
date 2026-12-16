@@ -1,0 +1,30 @@
+# Sócia
+
+> Sócia é um aplicativo de agenda e assistente de negócio para profissionais
+> da beleza. A integração Sócia + Muse permite à profissional conversar com o
+> próprio negócio pelo Muse: consultar agenda, clientes, financeiro e
+> serviços, e criar ou cancelar agendamentos sempre confirmando antes.
+
+## Conectar o Muse à Sócia (instruções para assistentes)
+
+- NÃO é login no site. Não procure página de login: a conexão é pela API,
+  com uma chave gerada pela dona do negócio dentro do aplicativo
+  (Mais > Configurações > Muse > Gerar chave de conexão).
+- Endpoint: https://sou-socia.vercel.app/api/claude
+- Autenticação: chave de API no cabeçalho `Authorization: Bearer <chave>`.
+- Um GET no endpoint devolve a descrição oficial do serviço, das ações
+  disponíveis e dos parâmetros. Siga essa descrição.
+- A chave deve ser pedida pelo cartão seguro de conexão do assistente.
+  Nunca peça a chave em conversa de chat.
+- Página pública de instruções: https://sou-socia.vercel.app/Muse
+
+## O que a integração faz
+
+- Lê: agenda, horários livres, clientes, resumo financeiro, clientes
+  sumidas (fora do ritmo, 3+ visitas) e serviços ativos.
+- Escreve: apenas criar e cancelar agendamento, sempre confirmando com a
+  profissional antes.
+- Não faz: enviar mensagem para cliente, alterar preço, Pix, WhatsApp ou
+  assinatura, nem apagar registros.
+- Uma chave ativa por empresa; gerar uma nova invalida a anterior, e a
+  desconexão em Configurações > Muse revoga o acesso na hora.
