@@ -42,12 +42,12 @@ export async function middleware(request: NextRequest) {
   // Agendamento online (Onda 1): página pública do estúdio, sem login — a
   // cliente agenda sozinha. A RPC get_public_studio só devolve dados quando
   // o agendamento online está ligado no negócio.
-  // /Muse: página pública de instruções da integração Sócia + Muse. Precisa
+  // /claude: página pública de instruções da integração Sócia + Muse. Precisa
   // abrir sem login para o Muse da profissional (e ela) acharem o caminho
   // certo de conexão — sem isso, o assistente procura login e dá 404.
   const isPublicRoute =
     request.nextUrl.pathname.startsWith("/agendar") ||
-    request.nextUrl.pathname === "/Muse";
+    request.nextUrl.pathname === "/claude";
 
   if (!user && !isAuthRoute && !isPublicRoute) {
     // Lembra a página pedida (ex.: /admin) para voltar a ela depois do login.
