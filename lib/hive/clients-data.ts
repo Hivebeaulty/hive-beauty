@@ -6,6 +6,9 @@ import {
   computeClientRelationship,
   classifySegments,
   daysUntilNextBirthday,
+  futureAppointmentsFrom,
+  FUTURE_APPOINTMENT_STATUSES,
+  isLapsed,
   type ClientSegment,
 } from "./relationship";
 import type { CommStatus } from "./communication";
@@ -20,7 +23,10 @@ export type ClientRow = {
   archived_at: string | null;
   comm_status: CommStatus;
   count: number;
+  // Sumida de verdade: passou do tempo esperado E sem agendamento futuro
+  // ativo (quem tem horário marcado não é sumida).
   isOverdue: boolean;
+  hasFutureAppointment: boolean;
   daysToBirthday: number | null;
   segments: ClientSegment[];
   // Reativação de sumidas (Onda 3, item 1): ritmo e último serviço, para a
@@ -34,14 +40,14 @@ export type ClientRow = {
 
 type RawClient = Omit<
   ClientRow,
-  "count" | "isOverdue" | "daysToBirthday" | "segments" | "avgIntervalDays" | "hasReliableRhythm" | "daysSinceLastVisit" | "lastServiceId" | "lastServiceName"
+  "count" | "isOverdue" | "hasFutureAppointment" | "daysToBirthday" | "segments" | "avgIntervalDays" | "hasReliableRhythm" | "daysSinceLastVisit" | "lastServiceId" | "lastServiceName"
 >;
 
 export async function loadClientRows(
   supabase: SupabaseClient,
   companyId: string
 ): Promise<{ rows: ClientRow[]; failed: boolean }> {
-  const [clientsRes, apptsRes, servicesRes] = await Promise.all([
+  const [clientsRes, apptsRes, servicesRes, futureRes] = await Promise.all([
     supabase
       .from("clients")
       .select("id, name, phone, phone_normalized, last_visit_at, birth_date, archived_at, comm_status")
@@ -55,9 +61,17 @@ export async function loadClientRows(
       .eq("company_id", companyId)
       .eq("status", "concluido"),
     supabase.from("services").select("id, name").eq("company_id", companyId),
+    // Quem já tem atendimento marcado (hoje em diante, ativo) não é sumida.
+    supabase
+      .from("appointments")
+      .select("client_id")
+      .eq("company_id", companyId)
+      .in("status", [...FUTURE_APPOINTMENT_STATUSES])
+      .gte("scheduled_start", futureAppointmentsFrom()),
   ]);
 
-  if (clientsRes.error || apptsRes.error || servicesRes.error) return { rows: [], failed: true };
+  if (clientsRes.error || apptsRes.error || servicesRes.error || futureRes.error) return { rows: [], failed: true };
+  const futureBooked = new Set(((futureRes.data as { client_id: string }[] | null) ?? []).map((a) => a.client_id));
 
   const servicesById = new Map<string, string>(
     ((servicesRes.data as { id: string; name: string }[] | null) ?? []).map((s) => [s.id, s.name])
@@ -78,12 +92,14 @@ export async function loadClientRows(
     const rel = computeClientRelationship(visitsByClient.get(c.id) ?? []);
     const daysToBirthday = daysUntilNextBirthday(c.birth_date);
     const last = lastServiceByClient.get(c.id);
+    const hasFutureAppointment = futureBooked.has(c.id);
     return {
       ...c,
       count: rel.visitCount,
-      isOverdue: rel.isOverdue,
+      isOverdue: isLapsed(rel, hasFutureAppointment),
+      hasFutureAppointment,
       daysToBirthday,
-      segments: classifySegments(rel, daysToBirthday),
+      segments: classifySegments(rel, daysToBirthday, hasFutureAppointment),
       avgIntervalDays: rel.avgIntervalDays,
       hasReliableRhythm: rel.hasReliableRhythm,
       daysSinceLastVisit: rel.daysSinceLastVisit,

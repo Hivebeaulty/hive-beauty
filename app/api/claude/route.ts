@@ -7,6 +7,7 @@
 // a cliente, mexer em preço/Pix/WhatsApp/assinatura ou apagar registro.
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { futureAppointmentsFrom, FUTURE_APPOINTMENT_STATUSES } from "@/lib/hive/relationship";
 import {
   CLAUDE_ACTIONS,
   RATE_LIMIT_PER_HOUR,
@@ -293,12 +294,14 @@ async function runAction(
           .select("client_id, scheduled_start")
           .eq("company_id", companyId)
           .eq("status", "concluido"),
+        // Quem tem atendimento marcado (hoje em diante, ativo) não é sumida;
+        // cancelado/falta não tiram ninguém da lista.
         admin
           .from("appointments")
           .select("client_id")
           .eq("company_id", companyId)
-          .gte("scheduled_start", new Date().toISOString())
-          .not("status", "in", "(cancelado,nao_compareceu)"),
+          .in("status", [...FUTURE_APPOINTMENT_STATUSES])
+          .gte("scheduled_start", futureAppointmentsFrom()),
         admin.from("clients").select("id, name").eq("company_id", companyId).is("archived_at", null),
       ]);
       const byClient = new Map<string, string[]>();
