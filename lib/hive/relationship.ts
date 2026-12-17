@@ -136,20 +136,50 @@ export function normalizeSegmentParam(param: string): string {
   return param === "inativas" ? "sumidas" : param;
 }
 
+/**
+ * Sumida de verdade: passou do tempo esperado E não tem nada agendado.
+ * Quem já tem atendimento futuro marcado não está sumida — está agendada
+ * (regra do Patrick, 17/12/2026: "sumida é só quem deveria estar agendado
+ * e não está"). Use esta função em toda superfície que chama alguém de
+ * sumida; isOverdue sozinho é só o relógio desde a última visita.
+ */
+export function isLapsed(rel: ClientRelationship, hasFutureAppointment: boolean): boolean {
+  return rel.isOverdue && rel.visitCount > 0 && !hasFutureAppointment;
+}
+
+// Agendamento que tira a cliente das sumidas: ativo (agendado/confirmado —
+// cancelado e falta não contam) de hoje em diante. Inclui o atendimento de
+// hoje ainda não realizado, mesmo que o horário já tenha passado no relógio:
+// ela está marcada para hoje, não sumida.
+export const FUTURE_APPOINTMENT_STATUSES = ["agendado", "confirmado"] as const;
+
+/** Início de hoje em America/Sao_Paulo (ISO), limite das consultas de futuro. */
+export function futureAppointmentsFrom(now = new Date()): string {
+  const t = todayInBusinessTz(now);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return new Date(`${t.y}-${pad(t.m)}-${pad(t.d)}T00:00:00-03:00`).toISOString();
+}
+
 // Os segmentos são ETIQUETAS, não grupos exclusivos: uma cliente pode estar em
 // mais de um (ex.: "sumidas" e "fora_do_padrao").
-//   sumidas         = passou do tempo esperado sem voltar. Usa o ritmo dela quando
-//                     há histórico (>= 2 visitas) e o prazo fixo de 60 dias quando
-//                     não há (comportamento original, preservado).
+//   sumidas         = passou do tempo esperado sem voltar E sem agendamento
+//                     futuro ativo. Usa o ritmo dela quando há histórico
+//                     (>= 2 visitas) e o prazo fixo de 60 dias quando não há
+//                     (comportamento original, preservado).
 //   fora_do_padrao  = subconjunto de "sumidas" com RITMO CONFIÁVEL (3+ visitas):
 //                     já passou de 1,5x o intervalo médio entre as visitas DELA.
 //                     Com 2 visitas não há padrão afirmável — ela continua em
 //                     "sumidas", sem o rótulo de padrão. É a lista de maior
 //                     confiança para uma futura mensagem de retorno.
-export function classifySegments(rel: ClientRelationship, daysToNextBirthday: number | null): ClientSegment[] {
+export function classifySegments(
+  rel: ClientRelationship,
+  daysToNextBirthday: number | null,
+  hasFutureAppointment = false
+): ClientSegment[] {
   const segs: ClientSegment[] = ["todas"];
-  if (rel.isOverdue && rel.hasReliableRhythm) segs.push("fora_do_padrao");
-  if (rel.isOverdue && rel.visitCount > 0) segs.push("sumidas");
+  const lapsed = isLapsed(rel, hasFutureAppointment);
+  if (lapsed && rel.hasReliableRhythm) segs.push("fora_do_padrao");
+  if (lapsed) segs.push("sumidas");
   else if (rel.visitCount >= MIN_VISITS_FOR_FREQUENCY) segs.push("recorrentes");
   else if (rel.visitCount <= 1) segs.push("novas");
   if (daysToNextBirthday !== null && daysToNextBirthday <= 30) segs.push("aniversariantes");

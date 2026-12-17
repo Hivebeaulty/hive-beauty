@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonListItem } from "@/components/ui/skeleton";
-import { birthdayLabel, daysWithoutReturnLabel, normalizeSegmentParam, type ClientSegment } from "@/lib/hive/relationship";
+import { birthdayLabel, daysWithoutReturnLabel, futureAppointmentsFrom, normalizeSegmentParam, type ClientSegment } from "@/lib/hive/relationship";
 import { keepVisibleSelection } from "@/lib/hive/bulk-clients";
 import { ClientesBulkActions } from "@/components/clientes-bulk-actions";
 import { loadClientRows, type ClientRow } from "@/lib/hive/clients-data";
@@ -100,7 +100,7 @@ export default function ClientesPage() {
         .select("client_id")
         .eq("company_id", companyId)
         .in("status", ["agendado", "confirmado"])
-        .gt("scheduled_start", now.toISOString())
+        .gte("scheduled_start", futureAppointmentsFrom(now))
         .limit(500),
     ]);
     setWeekGaps([...gapsThisWeek, ...gapsNextWeek]);

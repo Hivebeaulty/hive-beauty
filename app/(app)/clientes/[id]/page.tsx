@@ -17,7 +17,7 @@ import { splitAppointments, appointmentServicesLabel } from "@/lib/hive/upcoming
 // formatado aqui precisa dizer o fuso do negócio, senão o histórico mostra
 // atendimentos 3h adiantados e datas viradas perto da meia-noite.
 const TZ = "America/Sao_Paulo";
-import { computeClientRelationship, daysUntilNextBirthday, birthdayLabel, rhythmLabel, daysWithoutReturnLabel } from "@/lib/hive/relationship";
+import { computeClientRelationship, daysUntilNextBirthday, birthdayLabel, rhythmLabel, daysWithoutReturnLabel, futureAppointmentsFrom, FUTURE_APPOINTMENT_STATUSES, isLapsed } from "@/lib/hive/relationship";
 import {
   Phone,
   Instagram,
@@ -108,6 +108,13 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
   const topService = [...serviceCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
 
   const relationship = computeClientRelationship(concluded.map((a) => a.scheduled_start));
+  // Quem já tem atendimento marcado (hoje em diante, ativo) não é sumida.
+  const hasFutureAppointment = (appointments ?? []).some(
+    (a) =>
+      (FUTURE_APPOINTMENT_STATUSES as readonly string[]).includes(a.status) &&
+      a.scheduled_start >= futureAppointmentsFrom()
+  );
+  const lapsed = isLapsed(relationship, hasFutureAppointment);
   const daysToBirthday = daysUntilNextBirthday(client.birth_date);
   const waLink = whatsappLink(client.phone, client.phone_normalized);
   const phoneText = phoneDisplay(client.phone, client.phone_normalized);
@@ -298,7 +305,7 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
                             {relationship.nextEstimatedDate!.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: TZ })}
                           </span>
                         </div>
-                        {nextOverdue && !relationship.isOverdue && (
+                        {nextOverdue && !lapsed && !hasFutureAppointment && (
                           <div className="flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
                             <AlertCircle className="size-3.5 shrink-0" />
                             <span className="flex-1">O retorno estimado já passou.</span>
@@ -313,7 +320,7 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
                 ) : (
                   <p className="text-xs text-ink-300">Ainda não há histórico suficiente para estimar a frequência dela.</p>
                 )}
-                {relationship.isOverdue && (
+                {lapsed && (
                   <div className="flex items-center gap-1.5 rounded-md bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
                     <AlertCircle className="size-3.5 shrink-0" />
                     <span className="flex-1">

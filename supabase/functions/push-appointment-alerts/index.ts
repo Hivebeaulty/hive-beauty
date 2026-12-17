@@ -250,9 +250,10 @@ type OverdueSummary = {
 /** Quantas clientes ATIVAS da empresa estão sumidas + a mais urgente com o
  *  primeiro buraco livre dos próximos 7 dias (mesma lista da aba "Sumidas"
  *  em Clientes; mesma regra de lib/hive/relationship.ts: sem visita, não
- *  conta; com 1 visita, 60 dias; com 2+, além do ritmo dela). A mais urgente
- *  é a que mais passou do ritmo; sem histórico suficiente (< 2 visitas), não
- *  há sugestão — só a contagem. */
+ *  conta; com 1 visita, 60 dias; com 2+, além do ritmo dela; e quem já tem
+ *  atendimento marcado — hoje em diante, agendado/confirmado — não é
+ *  sumida). A mais urgente é a que mais passou do ritmo; sem histórico
+ *  suficiente (< 2 visitas), não há sugestão — só a contagem. */
 async function overdueSummary(companyId: string): Promise<OverdueSummary> {
   const nowMs = Date.now();
   const clients = await fetchAll<{ id: string; name: string }>((a, b) =>
@@ -260,6 +261,12 @@ async function overdueSummary(companyId: string): Promise<OverdueSummary> {
   const active = new Map(clients.map((c) => [c.id, c.name]));
   const visits = await fetchAll<{ client_id: string; scheduled_start: string }>((a, b) =>
     admin.from("appointments").select("client_id, scheduled_start").eq("company_id", companyId).eq("status", "concluido").order("id").range(a, b));
+  const todayStr = dayKeyFmt.format(new Date(nowMs));
+  const futureFrom = new Date(`${todayStr}T00:00:00-03:00`).toISOString();
+  const future = await fetchAll<{ client_id: string }>((a, b) =>
+    admin.from("appointments").select("client_id").eq("company_id", companyId)
+      .in("status", ["agendado", "confirmado"]).gte("scheduled_start", futureFrom).order("id").range(a, b));
+  const futureBooked = new Set(future.map((a) => a.client_id));
   const byClient = new Map<string, string[]>();
   for (const v of visits) {
     if (!active.has(v.client_id)) continue;
@@ -270,6 +277,7 @@ async function overdueSummary(companyId: string): Promise<OverdueSummary> {
   let count = 0;
   let urgent: { name: string; urgency: number; daysSince: number } | null = null;
   for (const [clientId, dates] of byClient) {
+    if (futureBooked.has(clientId)) continue;
     if (!isOverdueClient(dates, nowMs)) continue;
     count++;
     const u = clientUrgency(dates, nowMs);

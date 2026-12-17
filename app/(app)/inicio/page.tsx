@@ -10,7 +10,7 @@ import { getPeriodRange, periodBoundsISO, toSaoPauloDate } from "@/lib/hive/peri
 import { greetingForHour } from "@/lib/hive/format";
 import { useMoneyFormatter } from "@/components/money-privacy";
 import { resolveGreetingName } from "@/lib/hive/display-name";
-import { computeClientRelationship, daysLabel, daysUntilNextBirthday } from "@/lib/hive/relationship";
+import { computeClientRelationship, daysLabel, daysUntilNextBirthday, futureAppointmentsFrom, isLapsed } from "@/lib/hive/relationship";
 import { dateStrOf, isRebookingDue, rebookingDateLabel } from "@/lib/hive/rebooking";
 import { loadWeekGaps } from "@/lib/hive/gaps";
 import {
@@ -218,14 +218,15 @@ export default function InicioPage() {
         .in("status", [...FORECAST_STATUSES])
         .gte("scheduled_start", fWin.from)
         .lte("scheduled_start", fWin.to),
-      // Reagendamento preditivo (Onda 2, item 4): clientes com algo já
-      // agendado no futuro não entram na lista de retornos.
+      // Reagendamento preditivo (Onda 2, item 4) + sumidas: clientes com
+      // algo já agendado (hoje em diante, ativo) não entram na lista de
+      // retornos nem são sumidas — estão agendadas.
       supabase
         .from("appointments")
         .select("client_id, scheduled_start")
         .eq("company_id", companyId)
         .in("status", [...UPCOMING_STATUSES])
-        .gt("scheduled_start", now.toISOString())
+        .gte("scheduled_start", futureAppointmentsFrom(now))
         .limit(500),
       // Pendências em aberto: contagem total (a lista acima é só as 3 mais
       // recentes); o resumo da manhã mostra o número certo.
@@ -282,7 +283,7 @@ export default function InicioPage() {
     const lapsedInputs: LapsedClientInput[] = [];
     for (const c of clientsForRelationship ?? []) {
       const rel = computeClientRelationship(visitsByClient.get(c.id) ?? []);
-      if (rel.isOverdue && rel.visitCount > 0) {
+      if (isLapsed(rel, futureBooked.has(c.id))) {
         overdue += 1;
         overdueList.push({ id: c.id, name: (c as { name: string }).name });
       }
