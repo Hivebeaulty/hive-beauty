@@ -74,6 +74,9 @@ test("concluído: conferência inclui o status do recebimento; mensagens claras"
   assert.match(e.concludedErrorMessage("AUE06", "Atendimento concluído não pode ficar com horário no futuro.").message, /futuro/);
   assert.match(e.concludedErrorMessage("42501").message, /administração/);
   assert.match(e.concludedErrorMessage("23P01").message, /ocupado/);
+  // AOV01 (0053, simultâneo ligado sem confirmação): nunca o erro genérico
+  assert.match(e.concludedErrorMessage("AOV01").message, /já tem outro atendimento/);
+  assert.doesNotMatch(e.concludedErrorMessage("AOV01").message, /Tente novamente/);
 });
 
 test("concluído: a conferência inclui a cliente (correção de lançamento recusa se outra pessoa mudou)", () => {

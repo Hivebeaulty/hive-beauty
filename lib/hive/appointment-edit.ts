@@ -148,6 +148,12 @@ export function concludedExpectedFrom(a: AppointmentSnapshot, paymentStatus: str
 /** Erros específicos do concluído/retroativo; o resto usa editErrorMessage. */
 export function concludedErrorMessage(code: string | null | undefined, message?: string) {
   if (code === "AUR03") return { message: "Este recebimento é parcial. Ajuste o valor recebido pelo Financeiro.", reload: false, reloadSlots: false };
+  // 0053: com "mais de uma cliente no mesmo horário" ligado, o banco recusa a
+  // sobreposição sem confirmação com AOV01. Editar concluído/retroativo ainda
+  // não tem essa confirmação (falta p_allow_overlap nas RPCs) — sem este mapa,
+  // a tela mostrava o erro genérico "tente novamente" e a profissional insistia
+  // sem saber que o problema era outro atendimento no horário (caso Dienefa, 18/12/2026).
+  if (code === "AOV01") return { message: "Esse horário já tem outro atendimento da profissional. Para salvar, ajuste o horário/duração ou mova o outro atendimento primeiro.", reload: false, reloadSlots: true };
   if (code === "AUE06" && message) return { message, reload: false, reloadSlots: false };
   if (code === "42501") return { message: "Só a administração da empresa pode fazer isso.", reload: false, reloadSlots: false };
   return editErrorMessage(code);
