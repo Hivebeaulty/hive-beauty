@@ -76,7 +76,7 @@ test("pedido aguardando aprovação reserva (ocupa) mas não ancora", () => {
   assert.deepEqual(r.direct, ["09:00"]);
 });
 
-test("dia vazio: tarde direto; manhã só como solicitação de quem pode", () => {
+test("dia vazio: nada direto; tarde é solicitação e manhã só de quem pode", () => {
   const habilitada = bw.computeLinkSlots({
     windows,
     appointments: [],
@@ -85,8 +85,9 @@ test("dia vazio: tarde direto; manhã só como solicitação de quem pode", () =
     canRequestMorning: true,
   });
   assert.equal(habilitada.emptyDay, true);
-  assert.equal(habilitada.direct[0], "12:00");
-  assert.equal(habilitada.direct.at(-1), "17:00");
+  assert.deepEqual(habilitada.direct, []);
+  assert.equal(habilitada.emptyDayRequest[0], "12:00");
+  assert.equal(habilitada.emptyDayRequest.at(-1), "17:00");
   assert.equal(habilitada.morningRequest[0], "08:00");
   // Manhã = começa antes das 12h (mesma definição do servidor).
   assert.equal(habilitada.morningRequest.at(-1), "11:45");
@@ -99,7 +100,8 @@ test("dia vazio: tarde direto; manhã só como solicitação de quem pode", () =
     canRequestMorning: false,
   });
   assert.deepEqual(naoHabilitada.morningRequest, []);
-  assert.equal(naoHabilitada.direct[0], "12:00");
+  assert.deepEqual(naoHabilitada.direct, []);
+  assert.equal(naoHabilitada.emptyDayRequest[0], "12:00");
 });
 
 test("dia vazio com bloqueio à tarde: bloqueio sai da grade", () => {
@@ -110,16 +112,22 @@ test("dia vazio com bloqueio à tarde: bloqueio sai da grade", () => {
     durationMinutes: 60,
     canRequestMorning: false,
   });
-  assert.ok(!r.direct.includes("14:00"));
-  assert.ok(r.direct.includes("13:00"));
-  assert.ok(r.direct.includes("15:00"));
+  assert.ok(!r.emptyDayRequest.includes("14:00"));
+  assert.ok(r.emptyDayRequest.includes("13:00"));
+  assert.ok(r.emptyDayRequest.includes("15:00"));
 });
 
-test("quem marca direto: modo todas, habilitada ou remarcação liberada", () => {
-  assert.equal(bw.canBookDirectly({ mode: "todas", clientAllowed: false, rebookingGrant: false }), true);
-  assert.equal(bw.canBookDirectly({ mode: "habilitadas", clientAllowed: true, rebookingGrant: false }), true);
-  assert.equal(bw.canBookDirectly({ mode: "habilitadas", clientAllowed: false, rebookingGrant: true }), true);
-  assert.equal(bw.canBookDirectly({ mode: "habilitadas", clientAllowed: false, rebookingGrant: false }), false);
+test("quem marca direto: habilitada ativa o link mesmo com a chave geral desligada", () => {
+  assert.equal(bw.canBookDirectly({ masterEnabled: true, mode: "todas", clientAllowed: false, rebookingGrant: false }), true);
+  assert.equal(bw.canBookDirectly({ masterEnabled: false, mode: "todas", clientAllowed: true, rebookingGrant: false }), true);
+  assert.equal(bw.canBookDirectly({ masterEnabled: false, mode: "habilitadas", clientAllowed: true, rebookingGrant: false }), true);
+  assert.equal(bw.canBookDirectly({ masterEnabled: false, mode: "todas", clientAllowed: false, rebookingGrant: true }), true);
+  assert.equal(bw.canBookDirectly({ masterEnabled: false, mode: "todas", clientAllowed: false, rebookingGrant: false }), false);
+  assert.equal(bw.canBookDirectly({ masterEnabled: true, mode: "habilitadas", clientAllowed: false, rebookingGrant: false }), false);
+  // Sem chave geral, o link não abre para o público só porque existe habilitada.
+  assert.equal(bw.canUseBookingLink({ masterEnabled: false, clientAllowed: false, rebookingGrant: false }), false);
+  assert.equal(bw.canUseBookingLink({ masterEnabled: false, clientAllowed: true, rebookingGrant: false }), true);
+  assert.equal(bw.canUseBookingLink({ masterEnabled: true, clientAllowed: false, rebookingGrant: false }), true);
 });
 
 test("textos novos: habilitação, remarcação e recusa levam o link", () => {

@@ -9,9 +9,10 @@ import { useToast } from "@/components/ui/toast";
 import { useSettingsSave } from "@/components/settings/settings-save";
 
 // Agendamento online pela cliente (Onda 1, migration 0060).
-// OPCIONAL por negócio, por decisão do Patrick: desligado, a página pública
-// não abre e nada muda — a profissional continua marcando tudo. Ligado, a
-// cliente agenda sozinha pelo link (que vai na bio do Instagram).
+// OPCIONAL por negócio, por decisão do Patrick: a chave geral abre o link
+// para o público. Desligada, só clientes habilitadas no cadastro (e
+// remarcação liberada) usam o link — habilitar uma cliente já ativa o
+// link para ela, sem depender desta chave (ajuste de 30/12 à noite).
 // O botão de salvar é o único da página (ver settings-save.tsx).
 export function OnlineBookingCard({ companyId }: { companyId: string }) {
   const toast = useToast();
@@ -96,12 +97,13 @@ export function OnlineBookingCard({ companyId }: { companyId: string }) {
         <>
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-ink-800">Permitir agendamento online</p>
+              <p className="text-sm font-medium text-ink-800">Abrir o link para todas</p>
               <p className="text-xs text-ink-400">
-                A cliente agenda sozinha pelo link do estúdio, sem app e sem login. Desligado, só você marca horários.
+                Ligado, qualquer cliente agenda pelo link do estúdio. Desligado, só clientes habilitadas
+                no cadastro usam o link — habilitar uma cliente já ativa o link para ela.
               </p>
             </div>
-            <Switch checked={enabled} onChange={setEnabled} label="Permitir agendamento online" />
+            <Switch checked={enabled} onChange={setEnabled} label="Abrir o link para todas" />
           </div>
           {enabled && (
             <div className="space-y-2">
@@ -142,19 +144,22 @@ export function OnlineBookingCard({ companyId }: { companyId: string }) {
               </div>
               <p className="text-xs text-ink-400">
                 Pelo link, os horários oferecidos são só os colados em um atendimento já marcado — sem abrir buraco
-                na sua agenda. Dia sem atendimento abre à tarde.
+                na sua agenda. Dia sem atendimento sempre depende da sua aprovação. Toda marcação, pedido e
+                remarcação pelo link te avisa aqui na Sócia e no WhatsApp do negócio.
               </p>
             </div>
           )}
-          {enabled && (
-            <div className="space-y-2 rounded-md bg-ink-50/60 px-3 py-2.5">
+          <div className="space-y-2 rounded-md bg-ink-50/60 px-3 py-2.5">
               <p className="break-all text-xs text-ink-600">{publicUrl}</p>
               <Button variant="secondary" className="w-full" onClick={() => void copyLink()}>
                 {copied ? "Link copiado!" : "Copiar link do estúdio"}
               </Button>
-              <p className="text-xs text-ink-400">Esse é o link para a bio do Instagram e o QR do estúdio.</p>
-            </div>
-          )}
+              <p className="text-xs text-ink-400">
+                {enabled
+                  ? "Esse é o link para a bio do Instagram e o QR do estúdio."
+                  : "Com a chave desligada, esse link só funciona para clientes habilitadas no cadastro."}
+              </p>
+          </div>
         </>
       )}
     </div>

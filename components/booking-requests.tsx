@@ -9,7 +9,8 @@ import { useToast } from "@/components/ui/toast";
 import { CalendarClock } from "lucide-react";
 
 // Pedidos pelo link aguardando aprovação (30/12/2026): cliente não habilitada
-// pediu um horário, ou cliente habilitada solicitou a manhã de um dia vazio.
+// pediu um horário, ou qualquer cliente pediu horário em dia sem atendimento
+// (tarde inclusive — dia vazio nunca é marcação livre).
 // O horário fica reservado até a profissional aprovar ou recusar aqui (ou na
 // tela do agendamento). Sem a migration 0066, o cartão não aparece.
 

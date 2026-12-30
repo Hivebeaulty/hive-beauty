@@ -63,8 +63,8 @@ export function ClienteAgendamentoLink({
           </h2>
           <p className="mt-0.5 text-xs text-ink-400">
             {allowed
-              ? "Ela agenda sozinha pelo link, nos horários colados na sua agenda."
-              : "Habilite para ela agendar sozinha pelo link. Ao habilitar, ela recebe o link no WhatsApp."}
+              ? "Ela agenda sozinha pelo link, nos horários colados na sua agenda — mesmo com o link fechado nas Configurações."
+              : "Habilite para ela agendar sozinha pelo link, mesmo com o link fechado nas Configurações. Ao habilitar, ela recebe o link no WhatsApp."}
           </p>
         </div>
         <Switch
