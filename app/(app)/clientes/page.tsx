@@ -17,7 +17,7 @@ import { birthdayLabel, daysWithoutReturnLabel, futureAppointmentsFrom, normaliz
 import { keepVisibleSelection } from "@/lib/hive/bulk-clients";
 import { ClientesBulkActions } from "@/components/clientes-bulk-actions";
 import { loadClientRows, type ClientRow } from "@/lib/hive/clients-data";
-import { loadWeekGaps, type DayGaps } from "@/lib/hive/gaps";
+import { loadTwoWeeksGaps, type DayGaps } from "@/lib/hive/gaps";
 import {
   buildReactivationSuggestions,
   findExistingSuggestion,
@@ -27,7 +27,7 @@ import {
   type ReactivationSuggestion,
 } from "@/lib/hive/reactivation";
 import { ReactivationSuggestionCard } from "@/components/reactivation-suggestion";
-import { startOfWeek, addDays } from "date-fns";
+import { startOfWeek } from "date-fns";
 import { readScreenCache, writeScreenCache } from "@/lib/hive/screen-cache";
 import { phoneDisplay } from "@/lib/hive/phone";
 import { formatDateOnly } from "@/lib/hive/format";
@@ -85,9 +85,9 @@ export default function ClientesPage() {
     const supabase = createClient();
     const now = new Date();
     const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-    const [gapsThisWeek, gapsNextWeek, { data: rows }, { data: future }] = await Promise.all([
-      loadWeekGaps(supabase, companyId, weekStart),
-      loadWeekGaps(supabase, companyId, addDays(weekStart, 7)),
+    const [[gapsThisWeek, gapsNextWeek], { data: rows }, { data: future }] = await Promise.all([
+      // Uma leitura para as duas semanas (antes: loadWeekGaps 2x = 6 consultas).
+      loadTwoWeeksGaps(supabase, companyId, weekStart, undefined, now),
       supabase
         .from("reactivation_suggestions")
         .select("id, client_id, suggested_date, suggested_time, service_name, message_text, status")
