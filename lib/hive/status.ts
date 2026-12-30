@@ -1,4 +1,5 @@
 export const STATUS_LABEL: Record<string, string> = {
+  aguardando_aprovacao: "Aguardando aprovação",
   agendado: "Agendado",
   confirmado: "Confirmado",
   em_atendimento: "Em atendimento",
@@ -22,6 +23,7 @@ export const STATUS_COLOR: Record<string, string> = {
 import type { BadgeTone } from "@/components/ui/badge";
 
 export const STATUS_TONE: Record<string, BadgeTone> = {
+  aguardando_aprovacao: "warning",
   agendado: "wine",
   confirmado: "gold",
   em_atendimento: "warning",

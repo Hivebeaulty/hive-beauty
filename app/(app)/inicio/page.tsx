@@ -31,6 +31,7 @@ import {
 import { ReactivationSuggestionCard } from "@/components/reactivation-suggestion";
 import { shouldShowMorning } from "@/lib/hive/morning";
 import { MorningSummary } from "@/components/dashboard/morning-summary";
+import { BookingRequestsCard } from "@/components/booking-requests";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -520,6 +521,11 @@ export default function InicioPage() {
           />
           </div>
         )}
+
+      {/* Pedidos pelo link aguardando aprovação — só aparece quando há pedido */}
+      <div className="lg:col-span-2">
+        <BookingRequestsCard companyId={companyId} />
+      </div>
 
       <Card>
         <div className="mb-3 flex items-center justify-between">

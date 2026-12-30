@@ -10,6 +10,7 @@ import { formatMoney, whatsappLink, formatDateOnly } from "@/lib/hive/format";
 import { phoneDisplay } from "@/lib/hive/phone";
 import { COMM_STATUS_LABEL, type CommStatus } from "@/lib/hive/communication";
 import { ClienteRemover } from "@/components/cliente-remover";
+import { ClienteAgendamentoLink } from "@/components/cliente-agendamento-link";
 import { ClienteProximosEnviar } from "@/components/cliente-proximos-enviar";
 import { splitAppointments, appointmentServicesLabel } from "@/lib/hive/upcoming-message";
 
@@ -272,6 +273,12 @@ export default async function ClientePage({ params }: { params: Promise<{ id: st
               <p className="text-sm text-ink-300">Nenhum contato cadastrado.</p>
             )}
           </Card>
+
+          <ClienteAgendamentoLink
+            clientId={id}
+            initialAllowed={!!client.online_booking_allowed}
+            archived={isArchived}
+          />
 
           <Card className="space-y-2.5">
             <h2 className="text-sm font-semibold text-ink-700">Relacionamento</h2>

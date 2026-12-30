@@ -212,6 +212,32 @@ export default function AgendamentoDetalhePage() {
     load();
   }, [load]);
 
+  // Pedido pelo link aguardando aprovação: aprovar confirma e avisa a cliente;
+  // recusar cancela, libera o horário e avisa (decide_booking_request, 0066).
+  async function decideRequest(approve: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const { data, error } = await createClient().rpc("decide_booking_request", {
+      p_appointment_id: id,
+      p_approve: approve,
+    });
+    setBusy(false);
+    if (error) {
+      setError("Não foi possível concluir. Tente novamente.");
+      return;
+    }
+    const res = data as { decided?: boolean } | null;
+    toast.success(
+      !res?.decided
+        ? "Esse pedido já foi decidido."
+        : approve
+          ? "Horário aprovado — confirmação enviada no WhatsApp dela."
+          : "Pedido recusado — avisamos a cliente no WhatsApp."
+    );
+    load();
+  }
+
   async function changeStatus(status: string) {
     if (busy) return;
     setBusy(true);
@@ -503,6 +529,26 @@ export default function AgendamentoDetalhePage() {
           </div>
         )}
       </Card>
+
+      {appt.status === "aguardando_aprovacao" && (
+        <Card className="space-y-3 border-warning/40">
+          <div>
+            <h2 className="text-sm font-semibold text-ink-700">Pedido pelo link aguardando você</h2>
+            <p className="mt-1 text-xs text-ink-400">
+              O horário está reservado até você decidir. Aprovar confirma e avisa a cliente no WhatsApp; recusar
+              libera o horário e avisa também.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button className="flex-1" disabled={busy} onClick={() => void decideRequest(true)}>
+              Aprovar horário
+            </Button>
+            <Button variant="secondary" className="flex-1" disabled={busy} onClick={() => void decideRequest(false)}>
+              Recusar
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {cancelNotice && (
         <div className="flex items-start gap-2.5 rounded-lg border border-ink-200 bg-ink-50/60 px-4 py-3 text-sm text-ink-600" role="status">
