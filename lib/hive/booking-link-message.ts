@@ -1,6 +1,6 @@
 // Textos novos do agendamento pelo link (30/12/2026) — para aprovação do
-// Patrick no PR. Espelhados na migration 0066 (o envio é do banco, pela fila
-// do WhatsApp da profissional); se mudar aqui, mude lá.
+// Patrick no PR. Espelhados nas migrations 0066/0067 (o envio é do banco,
+// pela fila do WhatsApp da profissional); se mudar aqui, mude lá.
 
 import { firstName } from "./format";
 
@@ -49,4 +49,55 @@ export function bookingRejectedMessage(params: {
     lines.push("Me chama por aqui que a gente encontra outro horário pra você.");
   }
   return lines.join("\n");
+}
+
+/** Eventos do link que avisam a profissional (app + WhatsApp do negócio). */
+export type ProfessionalNotificationKind = "marcacao_link" | "pedido_aprovacao" | "remarcacao_link";
+
+/** Título curto da notificação dentro da Sócia (sino). */
+export function professionalNotificationTitle(kind: ProfessionalNotificationKind): string {
+  switch (kind) {
+    case "pedido_aprovacao":
+      return "Pedido pelo link aguardando você";
+    case "remarcacao_link":
+      return "Remarcação pelo link";
+    default:
+      return "Nova marcação pelo link";
+  }
+}
+
+/** Corpo da notificação dentro da Sócia. */
+export function professionalNotificationBody(params: {
+  kind: ProfessionalNotificationKind;
+  clientName: string;
+  serviceName: string;
+  whenLabel: string; // "quarta-feira (07/01), às 09:00"
+}): string {
+  const quem = params.clientName.trim() || "Uma cliente";
+  const servico = params.serviceName.trim();
+  const oQue = servico ? `${quem} · ${servico}` : quem;
+  switch (params.kind) {
+    case "pedido_aprovacao":
+      return `${oQue} pediu ${params.whenLabel} pelo link. O horário está reservado: aprove ou recuse.`;
+    case "remarcacao_link":
+      return `${oQue} remarcou pelo link para ${params.whenLabel}. Já está na sua agenda.`;
+    default:
+      return `${oQue} marcou pelo link para ${params.whenLabel}. Já está na sua agenda.`;
+  }
+}
+
+/** Aviso no WhatsApp do negócio para a profissional (mesmo evento do sino). */
+export function professionalWhatsAppMessage(params: {
+  kind: ProfessionalNotificationKind;
+  clientName: string;
+  serviceName: string;
+  whenLabel: string;
+}): string {
+  const title = professionalNotificationTitle(params.kind);
+  const body = professionalNotificationBody(params);
+  const fecho =
+    params.kind === "pedido_aprovacao"
+      ? "É só abrir a Sócia para aprovar ou recusar."
+      : "É só abrir a Sócia para ver na agenda.";
+  return [`🔔 ${title}`, "", body, fecho].join("\n");
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { resolveBusinessWindows, type BusinessHourRow } from "@/lib/hive/schedule";
-import { computeLinkSlots, canBookDirectly, type BookingMode } from "@/lib/hive/booking-window";
+import { computeLinkSlots, type BookingMode } from "@/lib/hive/booking-window";
 import { formatMoney } from "@/lib/hive/format";
 import { parseBrazilPhone, formatBrazilPhone } from "@/lib/hive/phone";
 import { DEFAULT_CANCELLATION_POLICY } from "@/lib/hive/deposit";
@@ -30,6 +30,7 @@ type Studio = {
   id: string;
   name: string;
   phone: string | null;
+  online_booking_enabled?: boolean;
   online_booking_mode?: BookingMode;
   deposit_enabled: boolean;
   pix_key: string | null;
@@ -98,10 +99,16 @@ export default function AgendarPage() {
   const [date, setDate] = useState(() => spYmd(new Date()));
   const [dayBlocked, setDayBlocked] = useState<DayRange[]>([]);
   const [dayBusy, setDayBusy] = useState<DayRange[]>([]);
-  const [bookingStatus, setBookingStatus] = useState<{ can_book_directly: boolean } | null>(null);
+  const [bookingStatus, setBookingStatus] = useState<{
+    can_book_directly: boolean;
+    can_request: boolean;
+    client_allowed: boolean;
+    master_enabled: boolean;
+  } | null>(null);
   const [grant, setGrant] = useState<{ client_first_name: string | null; service_id: string | null; professional_member_id: string | null } | null>(null);
   const [rebookingToken, setRebookingToken] = useState<string | null>(null);
   const [requestMorning, setRequestMorning] = useState(false);
+  const [emptyDayRequest, setEmptyDayRequest] = useState(false);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [time, setTime] = useState("");
 
@@ -169,7 +176,7 @@ export default function AgendarPage() {
     const t = window.setTimeout(() => {
       createClient()
         .rpc("get_public_booking_status", { p_company_id: companyId, p_phone: phone })
-        .then(({ data }) => setBookingStatus((data as { can_book_directly: boolean } | null) ?? null));
+        .then(({ data }) => setBookingStatus((data as typeof bookingStatus) ?? null));
     }, 400);
     return () => window.clearTimeout(t);
   }, [companyId, phone]);
@@ -193,20 +200,27 @@ export default function AgendarPage() {
   useEffect(() => {
     setTime("");
     setRequestMorning(false);
+    setEmptyDayRequest(false);
     void loadDay();
   }, [loadDay]);
 
   const mode: BookingMode = studio?.online_booking_mode ?? "todas";
-  const canDirect = canBookDirectly({
-    mode,
-    clientAllowed: bookingStatus?.can_book_directly ?? false,
-    rebookingGrant: !!grant,
-  });
-  const needsApproval = requestMorning || !canDirect;
+  const masterEnabled = studio?.online_booking_enabled ?? true;
+  // Habilitada marca direto mesmo com a chave geral desligada (o servidor
+  // já devolve isso em can_book_directly); remarcação liberada também.
+  const canDirect =
+    !!grant ||
+    (bookingStatus?.can_book_directly ?? (masterEnabled && mode === "todas"));
+  // Sem chave geral, só habilitada/remarcação usa o link. Com a chave
+  // ligada, qualquer cliente pode ao menos pedir (modo restrito aprova).
+  const canUseLink = !!grant || masterEnabled || (bookingStatus?.can_request ?? false);
+  const linkBlockedForClient = !canUseLink && bookingStatus !== null;
+  // Dia vazio nunca é livre: tarde e manhã desse dia dependem de aprovação.
+  const needsApproval = requestMorning || emptyDayRequest || !canDirect;
 
   const linkSlots = useMemo(() => {
     if (!studio || !service || !professionalId || !date) {
-      return { direct: [] as string[], morningRequest: [] as string[], emptyDay: false };
+      return { direct: [] as string[], emptyDayRequest: [] as string[], morningRequest: [] as string[], emptyDay: false };
     }
     const weekday = new Date(`${date}T12:00:00${SP_OFFSET}`).getDay();
     const windows = resolveBusinessWindows(studio.hours, weekday, professionalId);
@@ -228,12 +242,18 @@ export default function AgendarPage() {
         const [h, m] = t.split(":").map(Number);
         return h * 60 + m > now;
       };
-      return { ...all, direct: all.direct.filter(future), morningRequest: all.morningRequest.filter(future) };
+      return {
+        ...all,
+        direct: all.direct.filter(future),
+        emptyDayRequest: all.emptyDayRequest.filter(future),
+        morningRequest: all.morningRequest.filter(future),
+      };
     }
     return all;
   }, [studio, service, professionalId, date, dayBusy, dayBlocked, today, canDirect]);
   const slots = linkSlots.direct;
-  const hasAnySlot = slots.length > 0 || linkSlots.morningRequest.length > 0;
+  const hasAnySlot =
+    slots.length > 0 || linkSlots.emptyDayRequest.length > 0 || linkSlots.morningRequest.length > 0;
 
   function validateContact(): boolean {
     const parsed = parseBrazilPhone(phone);
@@ -539,8 +559,8 @@ export default function AgendarPage() {
         {needsApproval && (
           <Card>
             <p className="text-sm text-ink-600">
-              {requestMorning
-                ? "Este horário de manhã depende da confirmação do estúdio. Ele fica reservado para você enquanto isso, e a resposta chega no seu WhatsApp."
+              {emptyDayRequest || requestMorning
+                ? "Neste dia ainda não há atendimento marcado, então este horário depende da confirmação do estúdio. Ele fica reservado para você enquanto isso, e a resposta chega no seu WhatsApp."
                 : "Este horário depende da confirmação do estúdio. Ele fica reservado para você enquanto isso, e a resposta chega no seu WhatsApp."}
             </p>
           </Card>
@@ -584,7 +604,13 @@ export default function AgendarPage() {
             dos horários disponíveis abaixo.
           </p>
         )}
-        {!grant && mode === "habilitadas" && bookingStatus && !bookingStatus.can_book_directly && (
+        {!grant && !masterEnabled && (
+          <p className="mt-2 rounded-md bg-ink-50/60 px-3 py-2 text-sm text-ink-600">
+            Neste estúdio, o agendamento pelo link é só para clientes habilitadas. Informe seu celular
+            abaixo: se você for habilitada, é só escolher o horário.
+          </p>
+        )}
+        {!grant && masterEnabled && mode === "habilitadas" && bookingStatus && !bookingStatus.can_book_directly && (
           <p className="mt-2 rounded-md bg-ink-50/60 px-3 py-2 text-sm text-ink-600">
             Escolha o horário e envie o pedido: o estúdio confirma e te avisa no WhatsApp. O horário fica reservado
             para você enquanto isso.
@@ -670,10 +696,11 @@ export default function AgendarPage() {
                           onClick={() => {
                             setTime(t);
                             setRequestMorning(false);
+                            setEmptyDayRequest(false);
                           }}
                           className={
                             "rounded-lg border px-2 py-2 text-sm transition-colors " +
-                            (t === time && !requestMorning
+                            (t === time && !requestMorning && !emptyDayRequest
                               ? "border-ink-800 bg-ink-800 text-cream"
                               : "border-ink-200 bg-surface text-ink-700 hover:border-ink-400")
                           }
@@ -683,11 +710,39 @@ export default function AgendarPage() {
                       ))}
                     </div>
                   )}
+                  {linkSlots.emptyDay && linkSlots.emptyDayRequest.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs text-ink-400">
+                        Neste dia ainda não há atendimento marcado. Escolha um horário e envie o pedido:
+                        o estúdio confirma e te avisa no WhatsApp. O horário fica reservado para você.
+                      </p>
+                      <div className="grid grid-cols-4 gap-2">
+                        {linkSlots.emptyDayRequest.map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => {
+                              setTime(t);
+                              setRequestMorning(false);
+                              setEmptyDayRequest(true);
+                            }}
+                            className={
+                              "rounded-lg border border-dashed px-2 py-2 text-sm transition-colors " +
+                              (t === time && emptyDayRequest
+                                ? "border-ink-800 bg-ink-800 text-cream"
+                                : "border-ink-300 bg-surface text-ink-700 hover:border-ink-400")
+                            }
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {linkSlots.emptyDay && linkSlots.morningRequest.length > 0 && (
                     <div className="space-y-1.5">
                       <p className="text-xs text-ink-400">
-                        Neste dia os horários abrem à tarde. Prefere de manhã? Solicite um horário — o estúdio
-                        confirma e te avisa no WhatsApp.
+                        Prefere de manhã? Solicite um horário — o estúdio confirma e te avisa no WhatsApp.
                       </p>
                       <div className="grid grid-cols-4 gap-2">
                         {linkSlots.morningRequest.map((t) => (
@@ -697,6 +752,7 @@ export default function AgendarPage() {
                             onClick={() => {
                               setTime(t);
                               setRequestMorning(true);
+                              setEmptyDayRequest(false);
                             }}
                             className={
                               "rounded-lg border border-dashed px-2 py-2 text-sm transition-colors " +
@@ -711,10 +767,10 @@ export default function AgendarPage() {
                       </div>
                     </div>
                   )}
-                  {linkSlots.emptyDay && mode === "habilitadas" && !canDirect && (
+                  {linkSlots.emptyDay && !canDirect && (
                     <p className="text-xs text-ink-400">
-                      Neste dia os horários abrem à tarde. Informe seu celular abaixo: se você for cliente
-                      habilitada, a opção de solicitar a manhã aparece aqui.
+                      Informe seu celular abaixo: se você for cliente habilitada, a opção de solicitar a
+                      manhã também aparece aqui.
                     </p>
                   )}
                 </div>
@@ -752,15 +808,30 @@ export default function AgendarPage() {
         {bookError && (
           <p className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{bookError}</p>
         )}
+        {linkBlockedForClient && (
+          <p className="rounded-md bg-ink-50/60 px-3 py-2 text-sm text-ink-600">
+            Este celular ainda não está habilitado a agendar pelo link neste estúdio. Fale com o estúdio
+            pelo WhatsApp para marcar seu horário.
+          </p>
+        )}
 
         {!hasAnySlot && service && professionalId ? (
           <Button className="w-full" loading={waitlistJoining} onClick={() => void joinWaitlist()}>
             <CalendarDays className="size-4" /> Entrar na lista de espera
           </Button>
         ) : (
-          <Button className="w-full" disabled={!service || !professionalId || !time} onClick={() => void goToConfirm()}>
+          <Button
+            className="w-full"
+            disabled={!service || !professionalId || !time || !canUseLink}
+            onClick={() => void goToConfirm()}
+          >
             {needsApproval ? "Ver resumo e enviar pedido" : "Ver resumo e confirmar"}
           </Button>
+        )}
+        {!masterEnabled && !grant && !bookingStatus && (
+          <p className="text-center text-xs text-ink-400">
+            Informe seu celular para liberar a confirmação: o link é só para clientes habilitadas.
+          </p>
         )}
         <p className="text-center text-xs text-ink-400">
           Ao agendar, você concorda em receber a confirmação e os lembretes no WhatsApp.

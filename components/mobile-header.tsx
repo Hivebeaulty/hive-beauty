@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { NotificationsBell } from "@/components/notifications-bell";
 
 // Barra de app do mobile: logo original (ícone + wordmark, os mesmos arquivos
 // da sidebar) sempre visível, fixa no topo enquanto a página rola, com o nome
@@ -14,7 +15,10 @@ export function MobileHeader({ companyName }: { companyName: string }) {
         <Image src="/logo-wordmark.png" alt="Sócia" width={84} height={26} priority className="dark:hidden" />
         <Image src="/logo-wordmark-dark.png" alt="Sócia" width={84} height={26} priority className="hidden dark:block" />
       </Link>
-      <span className="max-w-[45%] truncate text-xs font-medium text-ink-500">{companyName}</span>
+      <span className="flex min-w-0 items-center gap-1">
+        <span className="max-w-[38vw] truncate text-xs font-medium text-ink-500">{companyName}</span>
+        <NotificationsBell />
+      </span>
     </header>
   );
 }

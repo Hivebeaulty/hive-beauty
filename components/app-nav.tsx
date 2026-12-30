@@ -5,6 +5,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { NavIcon } from "@/components/ui/brand-illustration";
 import { LogoutButton } from "@/components/logout-button";
+import { NotificationsBell } from "@/components/notifications-bell";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, string> = {
@@ -34,7 +35,10 @@ export function AppNav({ items, companyName }: { items: NavItem[]; companyName: 
           <Image src="/logo-wordmark.png" alt="Sócia" width={68} height={21} priority className="mt-0.5 dark:hidden" />
           <Image src="/logo-wordmark-dark.png" alt="Sócia" width={68} height={21} priority className="mt-0.5 hidden dark:block" />
         </div>
-        <p className="mb-6 -mt-5 truncate pl-[34px] text-xs text-ink-400">{companyName}</p>
+        <div className="mb-6 -mt-5 flex items-center justify-between gap-2 pl-[34px]">
+          <p className="min-w-0 truncate text-xs text-ink-400">{companyName}</p>
+          <NotificationsBell />
+        </div>
         <nav className="space-y-0.5">
           {items.map((item) => {
             const icon = ICONS[item.href] ?? "inicio";
