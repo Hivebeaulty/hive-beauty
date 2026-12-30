@@ -12,7 +12,14 @@ import { useMoneyFormatter } from "@/components/money-privacy";
 import { resolveGreetingName } from "@/lib/hive/display-name";
 import { computeClientRelationship, daysLabel, daysUntilNextBirthday, futureAppointmentsFrom, isLapsed } from "@/lib/hive/relationship";
 import { dateStrOf, isRebookingDue, rebookingDateLabel } from "@/lib/hive/rebooking";
-import { loadWeekGaps } from "@/lib/hive/gaps";
+import { computeWeekGaps, gapsRangeBounds, type GapBlock } from "@/lib/hive/gaps";
+import { getBusinessHours } from "@/lib/hive/schedule";
+import {
+  countActiveClients,
+  deriveInicioAppointments,
+  inicioAppointmentsWindow,
+  type InicioAppointmentRow,
+} from "@/lib/hive/inicio-window";
 import {
   buildReactivationSuggestions,
   findExistingSuggestion,
@@ -32,7 +39,7 @@ import { Skeleton, SkeletonListItem } from "@/components/ui/skeleton";
 import { Stat } from "@/components/ui/stat";
 import { TodaySummary } from "@/components/dashboard/today-summary";
 import { UPCOMING_STATUSES, upcomingWindow } from "@/lib/hive/dashboard";
-import { FORECAST_STATUSES, forecastFor, forecastRanges, forecastWindow, type Forecast, type ForecastRow } from "@/lib/hive/forecast";
+import { forecastFor, forecastRanges, forecastWindow, type Forecast, type ForecastRow } from "@/lib/hive/forecast";
 import { pendingReference } from "@/lib/hive/finance";
 import { CalendarPlus, UserPlus, CalendarX, Sparkles, ArrowRight } from "lucide-react";
 
@@ -99,6 +106,25 @@ type InicioSnapshot = {
   forecast: { hoje: Forecast; semana: Forecast; mes: Forecast } | null;
 };
 
+/**
+ * Lê todas as páginas de uma consulta (o PostgREST corta em 1.000 linhas).
+ * No tamanho atual é uma consulta só; páginas extras só existem se a janela
+ * passar de 1.000 agendamentos — sem isso, número da tela cortaria em silêncio.
+ */
+async function fetchAllPages<T>(
+  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; count: number | null }>
+): Promise<T[]> {
+  const pageSize = 1000;
+  const first = await fetchPage(0, pageSize - 1);
+  const rows = [...(first.data ?? [])];
+  if (first.count === null || first.count <= rows.length) return rows;
+  const starts: number[] = [];
+  for (let s = pageSize; s < first.count; s += pageSize) starts.push(s);
+  const pages = await Promise.all(starts.map((s) => fetchPage(s, s + pageSize - 1)));
+  for (const p of pages) rows.push(...(p.data ?? []));
+  return rows;
+}
+
 export default function InicioPage() {
   const formatMoney = useMoneyFormatter();
   const { companyId, role } = useCompany();
@@ -140,6 +166,27 @@ export default function InicioPage() {
     const upcoming = upcomingWindow(now);
     const fw = forecastWindow(now);
     const fWin = periodBoundsISO(fw.start, fw.end);
+    const weekStart = startOfWeek(now, { weekStartsOn: 1 });
+    const nextWeekStart = addDaysFns(weekStart, 7);
+    const gapsBounds = gapsRangeBounds(weekStart, 2);
+    const futureFrom = futureAppointmentsFrom(now);
+    // Desempenho (30/12/2026): UMA janela de agendamentos cobre agenda de
+    // hoje, previsão, próximos, futuros e buracos das duas semanas — antes
+    // eram 6 consultas sobrepostas de appointments + 2x loadWeekGaps (que
+    // repetia horários/agendamentos/bloqueios). Os recortes são derivados em
+    // lib/hive/inicio-window.ts com os mesmos filtros de antes; nenhum
+    // número da tela muda. Total da tela: 21 -> 12 consultas, em paralelo.
+    const apptWindow = inicioAppointmentsWindow([
+      fWin.from,
+      fWin.to,
+      dayStart.toISOString(),
+      dayEnd.toISOString(),
+      gapsBounds.from,
+      gapsBounds.to,
+      futureFrom,
+      upcoming.from,
+      upcoming.to,
+    ]);
 
     // Cada chamada roda com o privilégio de quem está logado — RLS já garante
     // que faturado/recebido/pendente venham zerados para quem não é
@@ -149,18 +196,14 @@ export default function InicioPage() {
       session,
       { data: todayInd },
       { data: monthInd },
-      { data: appts },
-      { data: pend },
-      { count: activeCount },
+      { data: pend, count: pendingTotal },
       { data: clientsForRelationship },
       { data: apptsForRelationship },
-      { count: upcomingTotal },
-      { data: forecastRows },
-      { data: futureAppts },
-      { count: pendingTotal },
-      weekGaps,
+      windowAppointments,
+      futureBeyondWindow,
+      businessHours,
+      { data: gapBlocks },
       { data: servicesForReactivation },
-      nextWeekGaps,
       { data: existingReactivationRows },
     ] = await Promise.all([
       // Sessão local (sem ida ao servidor de login) + perfil na mesma rodada:
@@ -173,78 +216,68 @@ export default function InicioPage() {
       }),
       supabase.rpc("get_period_indicators", { p_company_id: companyId, p_start: todayStr, p_end: todayStr }),
       supabase.rpc("get_period_indicators", { p_company_id: companyId, p_start: monthStart, p_end: monthEnd }),
-      supabase
-        .from("appointments")
-        .select("id, scheduled_start, scheduled_end, status, price, clients(name), services(name)")
-        .eq("company_id", companyId)
-        .gte("scheduled_start", dayStart.toISOString())
-        .lt("scheduled_start", dayEnd.toISOString())
-        .order("scheduled_start"),
+      // Pendências: as 3 mais recentes + contagem total na mesma consulta
+      // (antes a contagem era uma segunda consulta).
       supabase
         .from("payments")
-        .select("id, description, amount, paid_amount, created_at, appointment_id, clients(name), appointments(scheduled_start, services(name))")
+        .select("id, description, amount, paid_amount, created_at, appointment_id, clients(name), appointments(scheduled_start, services(name))", { count: "exact" })
         .eq("company_id", companyId)
         .in("status", ["pendente", "parcial"])
         .order("created_at", { ascending: false })
         .limit(3),
-      supabase
-        .from("clients")
-        .select("id", { count: "exact", head: true })
-        .eq("company_id", companyId)
-        .is("archived_at", null)
-        .gte("last_visit_at", activeSinceStr),
       // Relacionamento — mesma lógica pura usada em Clientes (nenhuma regra
-      // nova inventada aqui, só reaproveitada).
+      // nova inventada aqui, só reaproveitada). last_visit_at entra para
+      // contar as clientes ativas daqui, sem consulta de contagem separada.
       supabase
         .from("clients")
-        .select("id, name, birth_date, phone_normalized")
+        .select("id, name, birth_date, phone_normalized, last_visit_at")
         .eq("company_id", companyId)
         .is("archived_at", null),
+      // Histórico concluído completo, campos mínimos: a média de ritmo usa
+      // todos os intervalos dela — limitar o período mudaria os números de
+      // sumidas/retornos, então esta consulta fica como está.
       supabase.from("appointments").select("client_id, scheduled_start, service_id").eq("company_id", companyId).eq("status", "concluido"),
-      // Próximos atendimentos: agendados/confirmados, de agora até 7 dias
-      // (regra em lib/hive/dashboard.ts). Contagem feita no banco.
+      // A janela única (ver apptWindow acima).
+      fetchAllPages<InicioAppointmentRow>(async (from, to) => {
+        const { data, count } = await supabase
+          .from("appointments")
+          .select("id, client_id, service_id, scheduled_start, scheduled_end, status, price, clients(name), services(name)", { count: "exact" })
+          .eq("company_id", companyId)
+          .gte("scheduled_start", apptWindow.from)
+          .lte("scheduled_start", apptWindow.to)
+          .order("scheduled_start")
+          .order("id")
+          .range(from, to);
+        return { data: data as unknown as InicioAppointmentRow[] | null, count };
+      }),
+      // Quem tem algo agendado DEPOIS da janela também não é sumida (antes:
+      // futuros com limit(500) sem ordem, que cortava em silêncio).
+      fetchAllPages<{ client_id: string }>(async (from, to) => {
+        const { data, count } = await supabase
+          .from("appointments")
+          .select("client_id", { count: "exact" })
+          .eq("company_id", companyId)
+          .in("status", [...UPCOMING_STATUSES])
+          .gt("scheduled_start", apptWindow.to)
+          .order("scheduled_start")
+          .order("id")
+          .range(from, to);
+        return { data: data as { client_id: string }[] | null, count };
+      }),
+      // Buracos das duas semanas: horários e bloqueios lidos uma vez só; os
+      // agendamentos vêm da janela única (computeWeekGaps, sem nova consulta).
+      getBusinessHours(supabase, companyId),
       supabase
-        .from("appointments")
-        .select("id", { count: "exact", head: true })
+        .from("blocked_times")
+        .select("start_at, end_at")
         .eq("company_id", companyId)
-        .in("status", [...UPCOMING_STATUSES])
-        .gt("scheduled_start", upcoming.from)
-        .lt("scheduled_start", upcoming.to),
-      // Previsão de faturamento: concluídos + em aberto de hoje, da semana e do mês.
-      supabase
-        .from("appointments")
-        .select("price, status, scheduled_start")
-        .eq("company_id", companyId)
-        .in("status", [...FORECAST_STATUSES])
-        .gte("scheduled_start", fWin.from)
-        .lte("scheduled_start", fWin.to),
-      // Reagendamento preditivo (Onda 2, item 4) + sumidas: clientes com
-      // algo já agendado (hoje em diante, ativo) não entram na lista de
-      // retornos nem são sumidas — estão agendadas.
-      supabase
-        .from("appointments")
-        .select("client_id, scheduled_start")
-        .eq("company_id", companyId)
-        .in("status", [...UPCOMING_STATUSES])
-        .gte("scheduled_start", futureAppointmentsFrom(now))
-        .limit(500),
-      // Pendências em aberto: contagem total (a lista acima é só as 3 mais
-      // recentes); o resumo da manhã mostra o número certo.
-      supabase
-        .from("payments")
-        .select("id", { count: "exact", head: true })
-        .eq("company_id", companyId)
-        .in("status", ["pendente", "parcial"]),
-      // Buracos da semana (Onda 2, itens 6 e 7): hoje só conta o que ainda
-      // dá pra agendar; sem horário configurado, não há buraco.
-      loadWeekGaps(supabase, companyId, startOfWeek(now, { weekStartsOn: 1 })),
-      // Reativação de sumidas (Onda 3, item 1): nomes dos serviços, buracos
-      // da próxima semana (para o horizonte de 7 dias não morrer no domingo)
-      // e decisões já registradas (aprovar/descartar/enviar). Sem a migration
-      // 0063, a última consulta falha e vira lista vazia — a tela segue sem
-      // a sugestão, sem quebrar.
+        .lt("start_at", gapsBounds.to)
+        .gt("end_at", gapsBounds.from),
+      // Reativação de sumidas (Onda 3, item 1): nomes dos serviços e decisões
+      // já registradas (aprovar/descartar/enviar). Sem a migration 0063, a
+      // última consulta falha e vira lista vazia — a tela segue sem a
+      // sugestão, sem quebrar.
       supabase.from("services").select("id, name").eq("company_id", companyId),
-      loadWeekGaps(supabase, companyId, addDaysFns(startOfWeek(now, { weekStartsOn: 1 }), 7)),
       supabase
         .from("reactivation_suggestions")
         .select("id, client_id, suggested_date, suggested_time, service_name, message_text, status")
@@ -253,6 +286,22 @@ export default function InicioPage() {
         .order("created_at", { ascending: false })
         .limit(200),
     ]);
+
+    const derived = deriveInicioAppointments(windowAppointments, futureBeyondWindow, {
+      dayStartISO: dayStart.toISOString(),
+      dayEndISO: dayEnd.toISOString(),
+      forecastFromISO: fWin.from,
+      forecastToISO: fWin.to,
+      upcomingFromISO: upcoming.from,
+      upcomingToISO: upcoming.to,
+      futureFromISO: futureFrom,
+    });
+    const appts = derived.todayAppointments;
+    const forecastRows = derived.forecastRows;
+    const upcomingTotal = derived.upcomingCount;
+    const activeCount = countActiveClients(clientsForRelationship ?? [], activeSinceStr);
+    const weekGaps = computeWeekGaps(businessHours, derived.gapAppointments, (gapBlocks as GapBlock[] | null) ?? [], weekStart, undefined, now);
+    const nextWeekGaps = computeWeekGaps(businessHours, derived.gapAppointments, (gapBlocks as GapBlock[] | null) ?? [], nextWeekStart, undefined, now);
 
     const fr = (forecastRows as ForecastRow[] | null) ?? [];
     const r = forecastRanges(now);
@@ -271,7 +320,7 @@ export default function InicioPage() {
         lastServiceByClient.set(a.client_id, { at: a.scheduled_start, serviceId: a.service_id ?? null });
       }
     }
-    const futureBooked = new Set(((futureAppts as { client_id: string }[] | null) ?? []).map((a) => a.client_id));
+    const futureBooked = derived.futureBooked;
     const servicesById = new Map<string, string>(
       ((servicesForReactivation as { id: string; name: string }[] | null) ?? []).map((s) => [s.id, s.name])
     );
