@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { computeFreeSlots, resolveBusinessWindows, type BusinessHourRow } from "@/lib/hive/schedule";
+import { resolveBusinessWindows, type BusinessHourRow } from "@/lib/hive/schedule";
+import { computeLinkSlots, canBookDirectly, type BookingMode } from "@/lib/hive/booking-window";
 import { formatMoney } from "@/lib/hive/format";
 import { parseBrazilPhone, formatBrazilPhone } from "@/lib/hive/phone";
 import { DEFAULT_CANCELLATION_POLICY } from "@/lib/hive/deposit";
@@ -29,6 +30,7 @@ type Studio = {
   id: string;
   name: string;
   phone: string | null;
+  online_booking_mode?: BookingMode;
   deposit_enabled: boolean;
   pix_key: string | null;
   cancellation_policy: string | null;
@@ -37,7 +39,7 @@ type Studio = {
   hours: BusinessHourRow[];
 };
 
-type DayRange = { start: string; end: string };
+type DayRange = { start: string; end: string; status?: string };
 
 function spYmd(d: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -94,7 +96,12 @@ export default function AgendarPage() {
   const [serviceId, setServiceId] = useState("");
   const [professionalId, setProfessionalId] = useState("");
   const [date, setDate] = useState(() => spYmd(new Date()));
-  const [dayRanges, setDayRanges] = useState<DayRange[]>([]);
+  const [dayBlocked, setDayBlocked] = useState<DayRange[]>([]);
+  const [dayBusy, setDayBusy] = useState<DayRange[]>([]);
+  const [bookingStatus, setBookingStatus] = useState<{ can_book_directly: boolean } | null>(null);
+  const [grant, setGrant] = useState<{ client_first_name: string | null; service_id: string | null; professional_member_id: string | null } | null>(null);
+  const [rebookingToken, setRebookingToken] = useState<string | null>(null);
+  const [requestMorning, setRequestMorning] = useState(false);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [time, setTime] = useState("");
 
@@ -102,7 +109,7 @@ export default function AgendarPage() {
   const [phone, setPhone] = useState("");
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
-  const [step, setStep] = useState<"form" | "confirm" | "done" | "waitlist-done">("form");
+  const [step, setStep] = useState<"form" | "confirm" | "done" | "requested" | "waitlist-done">("form");
   const [depositPreview, setDepositPreview] = useState<{ required: boolean; amount: number | null } | null>(null);
   const [booking, setBooking] = useState(false);
   const [bookError, setBookError] = useState<string | null>(null);
@@ -133,7 +140,42 @@ export default function AgendarPage() {
       });
   }, [companyId]);
 
-  // Grade do dia: bloqueios + ocupados, calculada aqui (computeFreeSlots).
+  // Token de remarcação pós-cancelamento (?remarcar=...): libera esta
+  // remarcação direto e pré-seleciona serviço/profissional.
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get("remarcar");
+    if (!token || !companyId) return;
+    setRebookingToken(token);
+    createClient()
+      .rpc("get_rebooking_grant", { p_company_id: companyId, p_token: token })
+      .then(({ data }) => {
+        if (!data) return;
+        const g = data as typeof grant;
+        setGrant(g);
+        if (g?.service_id) setServiceId(g.service_id);
+        if (g?.professional_member_id) setProfessionalId(g.professional_member_id);
+        if (g?.client_first_name) setName((prev) => prev || g.client_first_name || "");
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+
+  // A cliente deste celular marca direto ou pede aprovação? (modo restrito)
+  useEffect(() => {
+    const parsed = parseBrazilPhone(phone);
+    if (!companyId || !parsed.ok || parsed.kind !== "mobile") {
+      setBookingStatus(null);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      createClient()
+        .rpc("get_public_booking_status", { p_company_id: companyId, p_phone: phone })
+        .then(({ data }) => setBookingStatus((data as { can_book_directly: boolean } | null) ?? null));
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [companyId, phone]);
+
+  // Grade do dia: bloqueios + ocupados; a janela colada é calculada aqui
+  // (computeLinkSlots) e conferida de novo no banco ao confirmar.
   const loadDay = useCallback(async () => {
     if (!studio || !professionalId || !date) return;
     setSlotsLoading(true);
@@ -143,31 +185,55 @@ export default function AgendarPage() {
       p_date: date,
     });
     const day = (data ?? null) as { blocked: DayRange[]; busy: DayRange[] } | null;
-    setDayRanges([...(day?.blocked ?? []), ...(day?.busy ?? [])]);
+    setDayBlocked(day?.blocked ?? []);
+    setDayBusy(day?.busy ?? []);
     setSlotsLoading(false);
   }, [studio, professionalId, date, companyId]);
 
   useEffect(() => {
     setTime("");
+    setRequestMorning(false);
     void loadDay();
   }, [loadDay]);
 
-  const slots = useMemo(() => {
-    if (!studio || !service || !professionalId || !date) return [];
+  const mode: BookingMode = studio?.online_booking_mode ?? "todas";
+  const canDirect = canBookDirectly({
+    mode,
+    clientAllowed: bookingStatus?.can_book_directly ?? false,
+    rebookingGrant: !!grant,
+  });
+  const needsApproval = requestMorning || !canDirect;
+
+  const linkSlots = useMemo(() => {
+    if (!studio || !service || !professionalId || !date) {
+      return { direct: [] as string[], morningRequest: [] as string[], emptyDay: false };
+    }
     const weekday = new Date(`${date}T12:00:00${SP_OFFSET}`).getDay();
     const windows = resolveBusinessWindows(studio.hours, weekday, professionalId);
-    const occupied = dayRanges.map((r) => ({ start: spMinutes(r.start), end: spMinutes(r.end) }));
-    const all = computeFreeSlots(windows, occupied, service.duration_minutes);
-    // Hoje: só horários que ainda não passaram.
+    const toRange = (r: DayRange) => ({ start: spMinutes(r.start), end: spMinutes(r.end) });
+    const anchors = dayBusy
+      .filter((r) => ["agendado", "confirmado", "em_atendimento", "concluido"].includes(r.status ?? "agendado"))
+      .map(toRange);
+    const all = computeLinkSlots({
+      windows,
+      appointments: dayBusy.map(toRange),
+      blocked: dayBlocked.map(toRange),
+      durationMinutes: service.duration_minutes,
+      anchors,
+      canRequestMorning: canDirect,
+    });
     if (date === today) {
       const now = spNowMinutes();
-      return all.filter((t) => {
+      const future = (t: string) => {
         const [h, m] = t.split(":").map(Number);
         return h * 60 + m > now;
-      });
+      };
+      return { ...all, direct: all.direct.filter(future), morningRequest: all.morningRequest.filter(future) };
     }
     return all;
-  }, [studio, service, professionalId, date, dayRanges, today]);
+  }, [studio, service, professionalId, date, dayBusy, dayBlocked, today, canDirect]);
+  const slots = linkSlots.direct;
+  const hasAnySlot = slots.length > 0 || linkSlots.morningRequest.length > 0;
 
   function validateContact(): boolean {
     const parsed = parseBrazilPhone(phone);
@@ -193,7 +259,7 @@ export default function AgendarPage() {
     if (!validateContact()) return;
     // Prévia do sinal, para a cliente ver o valor ANTES de confirmar.
     setDepositPreview(null);
-    if (studio?.deposit_enabled) {
+    if (studio?.deposit_enabled && !needsApproval) {
       const { data } = await createClient().rpc("preview_deposit", {
         p_company_id: companyId,
         p_phone: phone,
@@ -220,6 +286,8 @@ export default function AgendarPage() {
       p_professional_member_id: professional.id,
       p_start: start.toISOString(),
       p_end: end.toISOString(),
+      p_rebooking_token: grant ? rebookingToken : null,
+      p_request_morning: requestMorning,
     });
     setBooking(false);
     if (error) {
@@ -232,13 +300,18 @@ export default function AgendarPage() {
       }
       return;
     }
-    const res = data as { deposit_required: boolean; deposit_amount: number | null; pix_key: string | null };
+    const res = data as {
+      deposit_required: boolean;
+      deposit_amount: number | null;
+      pix_key: string | null;
+      needs_approval?: boolean;
+    };
     setBooked({
       depositRequired: res.deposit_required,
       depositAmount: res.deposit_amount,
       pixKey: res.pix_key,
     });
-    setStep("done");
+    setStep(res.needs_approval ? "requested" : "done");
   }
 
   async function joinWaitlist() {
@@ -373,6 +446,37 @@ export default function AgendarPage() {
     );
   }
 
+  if (step === "requested" && service && professional) {
+    return (
+      <div className="mx-auto w-full max-w-lg space-y-5 px-4 py-8">
+        <div className="flex items-center gap-2.5">
+          <Clock className="size-6 text-warning" />
+          <h1 className="page-title">Pedido enviado</h1>
+        </div>
+        <Card className="space-y-2">
+          <p className="text-sm text-ink-600">
+            Você pediu {service.name} com {professional.name} em {dayLabel(date, today).replace(" · ", ", ")} às {time}.
+          </p>
+          <p className="text-sm text-ink-600">
+            O horário fica reservado para você enquanto o estúdio confirma. Assim que aprovar, a confirmação chega
+            no seu WhatsApp.
+          </p>
+        </Card>
+        {waLink && (
+          <a
+            href={waLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded bg-ink-800 px-5 text-base font-semibold text-cream transition-colors hover:bg-ink-900"
+          >
+            <MessageCircle className="size-5" />
+            Falar com o estúdio no WhatsApp
+          </a>
+        )}
+      </div>
+    );
+  }
+
   if (step === "waitlist-done") {
     return (
       <div className="mx-auto w-full max-w-lg space-y-5 px-4 py-8">
@@ -405,7 +509,7 @@ export default function AgendarPage() {
   if (step === "confirm" && service && professional && time) {
     return (
       <div className="mx-auto w-full max-w-lg space-y-5 px-4 py-8">
-        <h1 className="page-title">Confira seu agendamento</h1>
+        <h1 className="page-title">{needsApproval ? "Confira seu pedido" : "Confira seu agendamento"}</h1>
         <Card className="space-y-3">
           <div className="flex justify-between gap-4 text-sm">
             <span className="text-ink-400">Estúdio</span>
@@ -432,6 +536,15 @@ export default function AgendarPage() {
             <span className="font-medium text-ink-800">{formatMoney(service.price)}</span>
           </div>
         </Card>
+        {needsApproval && (
+          <Card>
+            <p className="text-sm text-ink-600">
+              {requestMorning
+                ? "Este horário de manhã depende da confirmação do estúdio. Ele fica reservado para você enquanto isso, e a resposta chega no seu WhatsApp."
+                : "Este horário depende da confirmação do estúdio. Ele fica reservado para você enquanto isso, e a resposta chega no seu WhatsApp."}
+            </p>
+          </Card>
+        )}
         {studio.deposit_enabled && depositPreview?.required && depositPreview.amount !== null && (
           <Card className="space-y-2">
             <p className="text-sm font-semibold text-ink-800">Sinal de {formatMoney(depositPreview.amount)} via Pix</p>
@@ -449,7 +562,7 @@ export default function AgendarPage() {
         )}
         <div className="space-y-2">
           <Button className="w-full" loading={booking} onClick={() => void confirmBooking()}>
-            Confirmar agendamento
+            {needsApproval ? "Enviar pedido" : "Confirmar agendamento"}
           </Button>
           <Button variant="secondary" className="w-full" onClick={() => setStep("form")}>
             Voltar
@@ -465,6 +578,18 @@ export default function AgendarPage() {
       <div>
         <h1 className="page-title">{studio.name}</h1>
         <p className="text-sm text-ink-400">Agende seu horário online, sem baixar aplicativo.</p>
+        {grant && (
+          <p className="mt-2 rounded-md bg-gold-100 px-3 py-2 text-sm text-gold-700">
+            Sua remarcação está liberada{grant.client_first_name ? `, ${grant.client_first_name}` : ""}: escolha um
+            dos horários disponíveis abaixo.
+          </p>
+        )}
+        {!grant && mode === "habilitadas" && bookingStatus && !bookingStatus.can_book_directly && (
+          <p className="mt-2 rounded-md bg-ink-50/60 px-3 py-2 text-sm text-ink-600">
+            Escolha o horário e envie o pedido: o estúdio confirma e te avisa no WhatsApp. O horário fica reservado
+            para você enquanto isso.
+          </p>
+        )}
       </div>
 
       <div className="space-y-3">
@@ -527,30 +652,71 @@ export default function AgendarPage() {
               </p>
               {slotsLoading ? (
                 <Skeleton className="h-10 w-full" />
-              ) : slots.length === 0 ? (
+              ) : !hasAnySlot ? (
                 <Card className="space-y-2">
-                  <p className="text-sm text-ink-600">Sem horários livres neste dia.</p>
+                  <p className="text-sm text-ink-600">Sem horários disponíveis neste dia.</p>
                   <p className="text-xs text-ink-400">
                     Deixe seu nome e telefone abaixo e entre na lista de espera — te avisamos no WhatsApp quando abrir um horário.
                   </p>
                 </Card>
               ) : (
-                <div className="grid grid-cols-4 gap-2">
-                  {slots.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setTime(t)}
-                      className={
-                        "rounded-lg border px-2 py-2 text-sm transition-colors " +
-                        (t === time
-                          ? "border-ink-800 bg-ink-800 text-cream"
-                          : "border-ink-200 bg-surface text-ink-700 hover:border-ink-400")
-                      }
-                    >
-                      {t}
-                    </button>
-                  ))}
+                <div className="space-y-3">
+                  {slots.length > 0 && (
+                    <div className="grid grid-cols-4 gap-2">
+                      {slots.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => {
+                            setTime(t);
+                            setRequestMorning(false);
+                          }}
+                          className={
+                            "rounded-lg border px-2 py-2 text-sm transition-colors " +
+                            (t === time && !requestMorning
+                              ? "border-ink-800 bg-ink-800 text-cream"
+                              : "border-ink-200 bg-surface text-ink-700 hover:border-ink-400")
+                          }
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {linkSlots.emptyDay && linkSlots.morningRequest.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs text-ink-400">
+                        Neste dia os horários abrem à tarde. Prefere de manhã? Solicite um horário — o estúdio
+                        confirma e te avisa no WhatsApp.
+                      </p>
+                      <div className="grid grid-cols-4 gap-2">
+                        {linkSlots.morningRequest.map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => {
+                              setTime(t);
+                              setRequestMorning(true);
+                            }}
+                            className={
+                              "rounded-lg border border-dashed px-2 py-2 text-sm transition-colors " +
+                              (t === time && requestMorning
+                                ? "border-ink-800 bg-ink-800 text-cream"
+                                : "border-ink-300 bg-surface text-ink-700 hover:border-ink-400")
+                            }
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {linkSlots.emptyDay && mode === "habilitadas" && !canDirect && (
+                    <p className="text-xs text-ink-400">
+                      Neste dia os horários abrem à tarde. Informe seu celular abaixo: se você for cliente
+                      habilitada, a opção de solicitar a manhã aparece aqui.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -587,13 +753,13 @@ export default function AgendarPage() {
           <p className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{bookError}</p>
         )}
 
-        {slots.length === 0 && service && professionalId ? (
+        {!hasAnySlot && service && professionalId ? (
           <Button className="w-full" loading={waitlistJoining} onClick={() => void joinWaitlist()}>
             <CalendarDays className="size-4" /> Entrar na lista de espera
           </Button>
         ) : (
           <Button className="w-full" disabled={!service || !professionalId || !time} onClick={() => void goToConfirm()}>
-            Ver resumo e confirmar
+            {needsApproval ? "Ver resumo e enviar pedido" : "Ver resumo e confirmar"}
           </Button>
         )}
         <p className="text-center text-xs text-ink-400">
