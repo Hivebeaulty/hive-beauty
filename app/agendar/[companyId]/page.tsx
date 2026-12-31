@@ -559,9 +559,8 @@ export default function AgendarPage() {
         {needsApproval && (
           <Card>
             <p className="text-sm text-ink-600">
-              {emptyDayRequest || requestMorning
-                ? "Neste dia ainda não há atendimento marcado, então este horário depende da confirmação do estúdio. Ele fica reservado para você enquanto isso, e a resposta chega no seu WhatsApp."
-                : "Este horário depende da confirmação do estúdio. Ele fica reservado para você enquanto isso, e a resposta chega no seu WhatsApp."}
+              Horário pré-agendado. Aguarde a confirmação do estúdio: ele fica reservado para você
+              enquanto isso, e a resposta chega no seu WhatsApp.
             </p>
           </Card>
         )}
@@ -713,8 +712,8 @@ export default function AgendarPage() {
                   {linkSlots.emptyDay && linkSlots.emptyDayRequest.length > 0 && (
                     <div className="space-y-1.5">
                       <p className="text-xs text-ink-400">
-                        Neste dia ainda não há atendimento marcado. Escolha um horário e envie o pedido:
-                        o estúdio confirma e te avisa no WhatsApp. O horário fica reservado para você.
+                        Escolha um horário e envie o pedido: o estúdio confirma e te avisa no WhatsApp.
+                        O horário fica reservado para você.
                       </p>
                       <div className="grid grid-cols-4 gap-2">
                         {linkSlots.emptyDayRequest.map((t) => (
