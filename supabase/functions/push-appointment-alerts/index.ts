@@ -90,7 +90,7 @@ export function overdueNotification(count: number, urgent?: OverdueUrgent | null
 // -------------------------------------------------------------------------------------------------
 
 // --- IGUAIS a timeToMinutes / minutesToTime / resolveBusinessWindows de lib/hive/schedule.ts,
-// --- busyInside / firstFreeGap de lib/hive/gaps.ts e urgencyDays / slotLabel de
+// --- busyInside / freeGaps / firstFreeGap de lib/hive/gaps.ts e urgencyDays / slotLabel de
 // --- lib/hive/reactivation.ts (o teste compara) ---
 export type GapWindow = { start: number; end: number };
 export type HourRow = {
@@ -135,17 +135,31 @@ export function busyInside(w: GapWindow, occupied: GapWindow[]): GapWindow[] {
   return merged;
 }
 
-export function firstFreeGap(windows: GapWindow[], occupied: GapWindow[], minGapMinutes = 60): { start: number } | null {
+export function freeGaps(windows: GapWindow[], appointments: GapWindow[], blocks: GapWindow[] = [], minGapMinutes = 60): GapWindow[] {
+  const occupied = [...appointments, ...blocks];
+  const out: GapWindow[] = [];
   for (const w of [...windows].sort((a, b) => a.start - b.start)) {
     const busy = busyInside(w, occupied);
     let cursor = w.start;
+    const segments: GapWindow[] = [];
     for (const b of busy) {
-      if (b.start - cursor >= minGapMinutes) return { start: cursor };
+      if (b.start > cursor) segments.push({ start: cursor, end: b.start });
       cursor = Math.max(cursor, b.end);
     }
-    if (w.end - cursor >= minGapMinutes) return { start: cursor };
+    if (w.end > cursor) segments.push({ start: cursor, end: w.end });
+    for (const seg of segments) {
+      if (seg.end - seg.start < minGapMinutes) continue;
+      const hasBefore = appointments.some((a) => a.end <= seg.start);
+      const hasAfter = appointments.some((a) => a.start >= seg.end);
+      if (hasBefore && hasAfter) out.push(seg);
+    }
   }
-  return null;
+  return out;
+}
+
+export function firstFreeGap(windows: GapWindow[], appointments: GapWindow[], blocks: GapWindow[] = [], minGapMinutes = 60): { start: number } | null {
+  const first = freeGaps(windows, appointments, blocks, minGapMinutes)[0];
+  return first ? { start: first.start } : null;
 }
 
 /** Dias além do retorno esperado (mesma conta de urgencyDays em reactivation.ts).
@@ -307,7 +321,8 @@ async function overdueSummary(companyId: string): Promise<OverdueSummary> {
   return { count, urgent: { name: urgent.name, daysOverdue: urgent.daysSince, slot } };
 }
 
-/** Primeiro buraco livre (>= 60 min) nos próximos 7 dias, ou null. Mesma
+/** Primeiro buraco livre (>= 60 min, entre dois atendimentos do dia) nos
+ *  próximos 7 dias, ou null. Mesma
  *  conta de lib/hive/gaps.ts (loadWeekGaps): janela de funcionamento,
  *  compromissos e bloqueios; hoje só conta o que ainda dá pra agendar. */
 async function firstFreeSlotThisWeek(
@@ -347,12 +362,13 @@ async function firstFreeSlotThisWeek(
         .filter((w) => w.end > w.start);
     }
     if (!windows.length) continue;
-    const occupied: GapWindow[] = [];
+    const dayAppts: GapWindow[] = [];
+    const dayBlocks: GapWindow[] = [];
     for (const a of appts) {
       if (dayKeyFmt.format(new Date(a.scheduled_start)) !== dateStr) continue;
       const s = timeToMinutes(new Date(a.scheduled_start).toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false }).slice(0, 5));
       const e = timeToMinutes(new Date(a.scheduled_end).toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false }).slice(0, 5));
-      if (e > s) occupied.push({ start: s, end: e });
+      if (e > s) dayAppts.push({ start: s, end: e });
     }
     for (const b of blocks) {
       const bs = new Date(b.start_at);
@@ -365,9 +381,9 @@ async function firstFreeSlotThisWeek(
         dayKeyFmt.format(be) > dateStr
           ? 24 * 60
           : timeToMinutes(be.toLocaleTimeString("en-GB", { timeZone: TIME_ZONE, hour12: false }).slice(0, 5));
-      if (e > s) occupied.push({ start: s, end: e });
+      if (e > s) dayBlocks.push({ start: s, end: e });
     }
-    const gap = firstFreeGap(windows, occupied, 60);
+    const gap = firstFreeGap(windows, dayAppts, dayBlocks, 60);
     if (gap) return { dateStr, time: minutesToTime(gap.start) };
   }
   return null;

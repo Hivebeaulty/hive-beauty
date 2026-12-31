@@ -74,37 +74,97 @@ test("goalAdviceText: linguagem simples, com e sem buracos", () => {
   assert.equal(goals.goalAdviceText({ percent: 100, remaining: 0, reached: true }, 3), "Meta do mês batida.");
 });
 
-// --- Buracos na agenda (itens 6 e 7) ----------------------------------------
+// --- Buracos na agenda (itens 6 e 7; conceito corrigido 31/12/2026) --------
+// Buraco = trecho livre de pelo menos 60 min ENTRE dois atendimentos do
+// mesmo dia. Antes do primeiro e depois do último não é buraco; dia com
+// zero ou um atendimento não tem buraco.
 const day = [{ start: 540, end: 1140 }]; // 09:00–19:00
 
-test("countFreeGaps: dia livre é um buraco só", () => {
-  assert.equal(gaps.countFreeGaps(day, []), 1);
+test("countFreeGaps: dia sem atendimento não tem buraco", () => {
+  assert.equal(gaps.countFreeGaps(day, []), 0);
 });
 
-test("countFreeGaps: um atendimento no meio abre dois buracos", () => {
-  assert.equal(gaps.countFreeGaps(day, [{ start: 600, end: 660 }]), 2);
+test("countFreeGaps: um atendimento só no dia não tem buraco (foto da Dienefa: 14h30)", () => {
+  assert.equal(gaps.countFreeGaps(day, [{ start: 870, end: 930 }]), 0);
+  assert.equal(gaps.firstFreeGap(day, [{ start: 870, end: 930 }]), null);
 });
 
-test("countFreeGaps: trecho menor que 60 min não é buraco", () => {
-  assert.equal(gaps.countFreeGaps(day, [{ start: 600, end: 660 }, { start: 700, end: 1140 }]), 1);
+test("countFreeGaps: 8h e 13h — o meio tempo é buraco, depois das 13h não", () => {
+  const wide = [{ start: 480, end: 1140 }]; // 08:00–19:00
+  const appts = [{ start: 480, end: 540 }, { start: 780, end: 840 }];
+  assert.equal(gaps.countFreeGaps(wide, appts), 1);
+  assert.deepEqual(gaps.firstFreeGap(wide, appts), { start: 540 });
+});
+
+test("countFreeGaps: nada antes do primeiro nem depois do último é buraco", () => {
+  // Atendimentos colados no meio: livre grande dos dois lados não conta.
+  const appts = [{ start: 780, end: 840 }, { start: 900, end: 960 }];
+  assert.equal(gaps.countFreeGaps(day, appts), 1); // só 14h–15h
+  assert.deepEqual(gaps.firstFreeGap(day, appts), { start: 840 });
+});
+
+test("countFreeGaps: trecho menor que 60 min entre atendimentos não é buraco", () => {
+  const appts = [{ start: 600, end: 660 }, { start: 700, end: 760 }];
+  assert.equal(gaps.countFreeGaps(day, appts), 0);
+  assert.equal(gaps.firstFreeGap(day, appts), null);
+});
+
+test("countFreeGaps: exatamente 60 min entre atendimentos é buraco", () => {
+  const appts = [{ start: 600, end: 660 }, { start: 720, end: 780 }];
+  assert.equal(gaps.countFreeGaps(day, appts), 1);
+});
+
+test("countFreeGaps: bloqueio ocupa, mas não ancora buraco sozinho", () => {
+  // Bloqueio de manhã + um atendimento à tarde: nenhum buraco.
+  assert.equal(gaps.countFreeGaps(day, [{ start: 870, end: 930 }], [{ start: 720, end: 780 }]), 0);
+  // Bloqueio entre dois atendimentos parte o buraco em dois encaixes.
+  const appts = [{ start: 540, end: 600 }, { start: 960, end: 1020 }];
+  assert.equal(gaps.countFreeGaps(day, appts, [{ start: 720, end: 780 }]), 2);
 });
 
 test("countFreeGaps: sem horário de funcionamento não há buraco", () => {
-  assert.equal(gaps.countFreeGaps([], []), 0);
+  assert.equal(gaps.countFreeGaps([], [{ start: 600, end: 660 }, { start: 780, end: 840 }]), 0);
 });
 
-test("countFreeGaps: janelas separadas contam separadas", () => {
-  assert.equal(
-    gaps.countFreeGaps([{ start: 540, end: 720 }, { start: 780, end: 1140 }], []),
-    2
-  );
+test("countFreeGaps: pausa do almoço (janelas separadas) não vira buraco", () => {
+  const split = [{ start: 540, end: 720 }, { start: 780, end: 1140 }];
+  // Sem atendimento: nada. Com um de manhã e um à tarde, só os trechos
+  // livres dentro das janelas entre eles contam (11h–12h e 13h–14h).
+  assert.equal(gaps.countFreeGaps(split, []), 0);
+  assert.equal(gaps.countFreeGaps(split, [{ start: 600, end: 660 }, { start: 840, end: 900 }]), 2);
 });
 
-test("firstFreeGap: primeiro trecho livre do dia", () => {
-  assert.deepEqual(gaps.firstFreeGap(day, [{ start: 540, end: 600 }]), { start: 600 });
-  assert.deepEqual(gaps.firstFreeGap(day, []), { start: 540 });
+test("firstFreeGap: primeiro buraco do dia, ou null sem buraco de verdade", () => {
+  assert.deepEqual(gaps.firstFreeGap(day, [{ start: 540, end: 600 }, { start: 780, end: 840 }]), { start: 600 });
   assert.equal(gaps.firstFreeGap(day, [{ start: 540, end: 1140 }]), null);
   assert.equal(gaps.firstFreeGap([], []), null);
+});
+
+test("computeWeekGaps: hoje com um atendimento só (14h30) não mostra buraco às 10h15", () => {
+  const hours = [1, 2, 3, 4, 5, 6].map((weekday) => ({
+    weekday, professional_member_id: null, start_time: "09:00:00", end_time: "18:00:00",
+  }));
+  const weekStart = new Date(2026, 11, 28); // segunda 28/12/2026
+  const now = new Date("2026-12-31T13:15:00Z"); // qui 31/12, 10h15 em Brasília
+  const appts = [
+    { scheduled_start: "2026-12-31T17:30:00Z", scheduled_end: "2026-12-31T18:30:00Z" }, // 14h30–15h30
+  ];
+  const thu = gaps.computeWeekGaps(hours, appts, [], weekStart, 60, now).find((d) => d.dateStr === "2026-12-31");
+  assert.deepEqual(thu, { dateStr: "2026-12-31", gaps: 0, firstGap: null });
+});
+
+test("computeWeekGaps: atendimento já passado hoje ancora o buraco que resta", () => {
+  const hours = [1, 2, 3, 4, 5, 6].map((weekday) => ({
+    weekday, professional_member_id: null, start_time: "09:00:00", end_time: "18:00:00",
+  }));
+  const weekStart = new Date(2026, 11, 28);
+  const now = new Date("2026-12-31T13:15:00Z"); // 10h15 em Brasília
+  const appts = [
+    { scheduled_start: "2026-12-31T11:00:00Z", scheduled_end: "2026-12-31T12:00:00Z" }, // 08h–09h, já foi
+    { scheduled_start: "2026-12-31T17:30:00Z", scheduled_end: "2026-12-31T18:30:00Z" }, // 14h30–15h30
+  ];
+  const thu = gaps.computeWeekGaps(hours, appts, [], weekStart, 60, now).find((d) => d.dateStr === "2026-12-31");
+  assert.deepEqual(thu, { dateStr: "2026-12-31", gaps: 1, firstGap: "10:15" });
 });
 
 // --- Item 7: resumo da manhã -------------------------------------------------

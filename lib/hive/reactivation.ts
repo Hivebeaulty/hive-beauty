@@ -78,7 +78,7 @@ export function slotDayLabel(slot: ReactivationSlot): string {
   return `${wd}, ${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${timeLabel(slot.time)}`;
 }
 
-/** Primeiro horário livre (buraco >= 60 min) a partir de hoje, ou null. */
+/** Primeiro buraco (livre >= 60 min entre dois atendimentos do dia) a partir de hoje, ou null. */
 export function firstSuggestedSlot(dayGaps: DayGaps[], now = new Date()): ReactivationSlot | null {
   const today = toSaoPauloDate(now.toISOString());
   for (const d of [...dayGaps].sort((a, b) => (a.dateStr < b.dateStr ? -1 : 1))) {
@@ -111,8 +111,9 @@ export function buildReactivationMessage(i: {
 /**
  * Sugestões de reativação, da mais urgente para a menos urgente.
  * Só entra quem está sumida COM histórico suficiente (>= 2 visitas) e sem
- * nada agendado no futuro. O horário oferecido é o primeiro buraco livre da
- * semana — o mesmo para todas, porque é o primeiro horário livre de verdade
+ * nada agendado no futuro. O horário oferecido é o primeiro buraco da
+ * semana (entre dois atendimentos do dia) — o mesmo para todas, porque é o
+ * primeiro encaixe de verdade
  * neste momento; ao agendar, o buraco some e a próxima sugestão já usa o
  * seguinte. Sem buraco livre, sem sugestão.
  */
