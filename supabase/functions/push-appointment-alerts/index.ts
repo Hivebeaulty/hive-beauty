@@ -5,6 +5,9 @@
 //      push_claim_due_block_reminders. Um erro aqui (ou a 0056 ainda não aplicada) não derruba o aviso de atendimento.
 //   1c) Aviso de WhatsApp desconectado/inativo para dono e admin (0058): push_claim_whatsapp_alerts. Um erro aqui
 //      (ou a 0058 ainda não aplicada) também não derruba os outros avisos.
+//   1d) Push das notificações do link (0068): marcação direta, pedido aguardando aprovação e remarcação
+//      (company_notifications) reservados por push_claim_link_notifications; toque abre /notificacoes.
+//      Um erro aqui (ou a 0068 ainda não aplicada) também não derruba os outros avisos.
 //   2) Aviso semanal de clientes sumidas (0049): às segundas, push_claim_weekly_overdue devolve quem deve
 //      receber; a função conta as sumidas da empresa (mesma regra de lib/hive/relationship.ts) e envia se
 //      houver pelo menos uma. Aparelho que o serviço de push recusa (404/410) é removido.
@@ -38,6 +41,11 @@ type WaAlert = {
   out_reason: "stale" | "error" | "logged_out"; out_down_minutes: number; subs: Sub[] | null;
 };
 type Recipient = { out_member_id: string; out_company_id: string; subs: Sub[] | null };
+type LinkAlert = {
+  out_notification_id: string; out_company_id: string;
+  out_kind: "marcacao_link" | "pedido_aprovacao" | "remarcacao_link";
+  out_title: string; out_body: string; subs: Sub[] | null;
+};
 type Payload = { title: string; body: string; url: string; tag: string };
 
 // --- IGUAL a minutesLabel de lib/hive/push-alerts.ts (o teste compara os dois) ---------------
@@ -218,6 +226,15 @@ export function whatsappAlertNotification(a: { kind: "down" | "recovered"; reaso
   if (a.reason === "logged_out") return { ...base, title: "WhatsApp desconectado", body: `${company}: o aparelho foi removido do celular. Toque para ler o QR de novo.` };
   if (a.reason === "error") return { ...base, title: "WhatsApp com erro", body: `${company}: a conexão não voltou sozinha. Toque para reconectar.` };
   return { ...base, title: "WhatsApp inativo", body: `${company}: sem sinal do servidor há ${minutesLabel(Math.max(1, a.minutes))}. As mensagens automáticas podem não sair.` };
+}
+// ---------------------------------------------------------------------------------------------------------------------------
+
+// --- Texto do push das notificações do link (0068). O teste tests/push-link-notifications.test.cjs executa ESTE trecho. ---
+/** Mesmo título/corpo do sino (company_notifications); toque abre a tela de notificações. */
+export function linkNotificationPayload(n: { id: string; title: string; body: string }) {
+  const title = (n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || "Nova notificação";
+  const body = (n.body ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  return { title, body, url: "/notificacoes", tag: `link-notification-${n.id}` };
 }
 // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -448,6 +465,27 @@ Deno.serve(async (req) => {
     log({ kind: "whatsapp", error: (e as Error).message });
   }
 
+  // 1d) Push das notificações do link (0068): marcação direta, pedido aguardando aprovação e remarcação.
+  //     Erro aqui não derruba os outros avisos; PGRST202 = 0068 ainda não aplicada.
+  const link = { notifications: 0, sent: 0, failed: 0, dropped: 0, missing: false, error: false };
+  try {
+    const { data: ld, error: e5 } = await admin.rpc("push_claim_link_notifications");
+    if (e5) {
+      if (e5.code === "PGRST202") link.missing = true;
+      else throw new Error(e5.message);
+    } else {
+      const items = (ld as LinkAlert[]) ?? [];
+      link.notifications = items.length;
+      for (const n of items) {
+        const payload = linkNotificationPayload({ id: n.out_notification_id, title: n.out_title, body: n.out_body });
+        await pushTo(n.subs ?? [], payload, 12 * 3600, link, dead, { notificationId: n.out_notification_id, kind: n.out_kind });
+      }
+    }
+  } catch (e) {
+    link.error = true;
+    log({ kind: "link-notification", error: (e as Error).message });
+  }
+
   // 2) Aviso semanal de clientes sumidas (um erro aqui não derruba o aviso de atendimento)
   const overdue = { members: 0, sent: 0, failed: 0, dropped: 0, none: 0, error: false };
   try {
@@ -475,6 +513,6 @@ Deno.serve(async (req) => {
   }
 
   if (dead.length) await admin.rpc("push_drop_subscriptions", { p_ids: dead });
-  if (appt.alerts || overdue.members || blocks.reminders || wa.companies) log({ ...appt, blocks, whatsapp: wa, overdue });
-  return new Response(JSON.stringify({ ...appt, blocks, whatsapp: wa, overdue }), { status: 200, headers: { "Content-Type": "application/json" } });
+  if (appt.alerts || overdue.members || blocks.reminders || wa.companies || link.notifications) log({ ...appt, blocks, whatsapp: wa, link, overdue });
+  return new Response(JSON.stringify({ ...appt, blocks, whatsapp: wa, link, overdue }), { status: 200, headers: { "Content-Type": "application/json" } });
 });
