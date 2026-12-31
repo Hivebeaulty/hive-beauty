@@ -1,7 +1,10 @@
 // Onda 2 — "Buracos" na agenda: geometria pura + leitura dos dados.
 // Um buraco = um trecho LIVRE de pelo menos 60 min dentro do horário de
-// funcionamento, sem atendimento nem bloqueio. Não é desconto nem promoção:
-// é só a informação de onde cabe encaixar alguém.
+// funcionamento, ENTRE dois atendimentos do mesmo dia (um antes e outro
+// depois), sem atendimento nem bloqueio no meio. Antes do primeiro e depois
+// do último atendimento do dia não é buraco — e dia com zero ou um
+// atendimento não tem buraco (Patrick, 31/12/2026). Não é desconto nem
+// promoção: é só a informação de onde cabe encaixar alguém.
 // A contagem usa a mesma regra de prioridade de business_hours do resto do
 // app (override da profissional vale; sem ele, vale o horário da empresa).
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -45,41 +48,61 @@ export function busyInside(w: BusinessWindow, occupied: BusinessWindow[]): Busin
   return merged;
 }
 
-/** Quantos trechos livres de pelo menos minGapMinutes existem nestas janelas. */
-export function countFreeGaps(
+/**
+ * Os buracos do dia: trechos livres de pelo menos minGapMinutes dentro das
+ * janelas de funcionamento, com um atendimento terminando antes do trecho e
+ * outro começando depois dele (o mesmo dia). Bloqueio ocupa o trecho (não
+ * cabe encaixe em cima dele), mas sozinho não ancora buraco: livre antes do
+ * primeiro atendimento ou depois do último nunca conta, mesmo com bloqueio
+ * do outro lado. Atendimento já passado hoje continua ancorando: o que
+ * resta do meio tempo ainda dá pra encaixar.
+ */
+export function freeGaps(
   windows: BusinessWindow[],
-  occupied: BusinessWindow[],
+  appointments: BusinessWindow[],
+  blocks: BusinessWindow[] = [],
   minGapMinutes = MIN_GAP_MINUTES
-): number {
-  let total = 0;
+): BusinessWindow[] {
+  const occupied = [...appointments, ...blocks];
+  const out: BusinessWindow[] = [];
   for (const w of [...windows].sort((a, b) => a.start - b.start)) {
     const busy = busyInside(w, occupied);
     let cursor = w.start;
+    const segments: BusinessWindow[] = [];
     for (const b of busy) {
-      if (b.start - cursor >= minGapMinutes) total += 1;
+      if (b.start > cursor) segments.push({ start: cursor, end: b.start });
       cursor = Math.max(cursor, b.end);
     }
-    if (w.end - cursor >= minGapMinutes) total += 1;
+    if (w.end > cursor) segments.push({ start: cursor, end: w.end });
+    for (const seg of segments) {
+      if (seg.end - seg.start < minGapMinutes) continue;
+      const hasBefore = appointments.some((a) => a.end <= seg.start);
+      const hasAfter = appointments.some((a) => a.start >= seg.end);
+      if (hasBefore && hasAfter) out.push(seg);
+    }
   }
-  return total;
+  return out;
 }
 
-/** O primeiro trecho livre (início, em minutos desde meia-noite) ou null. */
+/** Quantos buracos existem nestas janelas (ver freeGaps). */
+export function countFreeGaps(
+  windows: BusinessWindow[],
+  appointments: BusinessWindow[],
+  blocks: BusinessWindow[] = [],
+  minGapMinutes = MIN_GAP_MINUTES
+): number {
+  return freeGaps(windows, appointments, blocks, minGapMinutes).length;
+}
+
+/** O primeiro buraco do dia (início, em minutos desde meia-noite) ou null. */
 export function firstFreeGap(
   windows: BusinessWindow[],
-  occupied: BusinessWindow[],
+  appointments: BusinessWindow[],
+  blocks: BusinessWindow[] = [],
   minGapMinutes = MIN_GAP_MINUTES
 ): { start: number } | null {
-  for (const w of [...windows].sort((a, b) => a.start - b.start)) {
-    const busy = busyInside(w, occupied);
-    let cursor = w.start;
-    for (const b of busy) {
-      if (b.start - cursor >= minGapMinutes) return { start: cursor };
-      cursor = Math.max(cursor, b.end);
-    }
-    if (w.end - cursor >= minGapMinutes) return { start: cursor };
-  }
-  return null;
+  const first = freeGaps(windows, appointments, blocks, minGapMinutes)[0];
+  return first ? { start: first.start } : null;
 }
 
 export type DayGaps = {
@@ -131,12 +154,13 @@ export function computeWeekGaps(
   const todayStr = toSaoPauloDate(now.toISOString());
   const nowMinutes = toSaoPauloMinutes(now);
 
-  const occupiedByDay = new Map<string, BusinessWindow[]>();
-  const push = (day: string, w: BusinessWindow) => {
-    occupiedByDay.set(day, [...(occupiedByDay.get(day) ?? []), w]);
+  const apptsByDay = new Map<string, BusinessWindow[]>();
+  const blocksByDay = new Map<string, BusinessWindow[]>();
+  const push = (map: Map<string, BusinessWindow[]>, day: string, w: BusinessWindow) => {
+    map.set(day, [...(map.get(day) ?? []), w]);
   };
   for (const a of appts) {
-    push(toSaoPauloDate(a.scheduled_start), {
+    push(apptsByDay, toSaoPauloDate(a.scheduled_start), {
       start: toSaoPauloMinutes(a.scheduled_start),
       end: toSaoPauloMinutes(a.scheduled_end),
     });
@@ -145,8 +169,8 @@ export function computeWeekGaps(
     // Bloqueio que cruza a virada do dia: conta em cada dia que toca.
     const d0 = toSaoPauloDate(b.start_at);
     const d1 = toSaoPauloDate(b.end_at);
-    push(d0, { start: toSaoPauloMinutes(b.start_at), end: d0 === d1 ? toSaoPauloMinutes(b.end_at) : 24 * 60 });
-    if (d1 !== d0) push(d1, { start: 0, end: toSaoPauloMinutes(b.end_at) });
+    push(blocksByDay, d0, { start: toSaoPauloMinutes(b.start_at), end: d0 === d1 ? toSaoPauloMinutes(b.end_at) : 24 * 60 });
+    if (d1 !== d0) push(blocksByDay, d1, { start: 0, end: toSaoPauloMinutes(b.end_at) });
   }
 
   return days.map((day) => {
@@ -157,9 +181,10 @@ export function computeWeekGaps(
         .map((w) => ({ start: Math.max(w.start, nowMinutes), end: w.end }))
         .filter((w) => w.end > w.start);
     }
-    const occupied = occupiedByDay.get(dateStr) ?? [];
-    const first = firstFreeGap(windows, occupied, minGapMinutes);
-    return { dateStr, gaps: countFreeGaps(windows, occupied, minGapMinutes), firstGap: first ? minutesToTime(first.start) : null };
+    const dayAppts = apptsByDay.get(dateStr) ?? [];
+    const dayBlocks = blocksByDay.get(dateStr) ?? [];
+    const first = firstFreeGap(windows, dayAppts, dayBlocks, minGapMinutes);
+    return { dateStr, gaps: countFreeGaps(windows, dayAppts, dayBlocks, minGapMinutes), firstGap: first ? minutesToTime(first.start) : null };
   });
 }
 

@@ -171,7 +171,7 @@ test("o espelho da função calcula a mesma urgência e o mesmo rótulo do horá
 test("o espelho da função calcula o mesmo primeiro buraco livre que o app", () => {
   const schedule = load(path.join(root, "lib/hive/schedule.ts"));
   const gaps = load(path.join(root, "lib/hive/gaps.ts"));
-  const edge = edgeFns(["timeToMinutes", "minutesToTime", "resolveBusinessWindows", "busyInside", "firstFreeGap"]);
+  const edge = edgeFns(["timeToMinutes", "minutesToTime", "resolveBusinessWindows", "busyInside", "freeGaps", "firstFreeGap"]);
   assert.equal(edge.timeToMinutes("09:30"), schedule.timeToMinutes("09:30"));
   assert.equal(edge.minutesToTime(570), schedule.minutesToTime(570));
   const rows = [
@@ -183,10 +183,19 @@ test("o espelho da função calcula o mesmo primeiro buraco livre que o app", ()
   assert.deepEqual(edge.resolveBusinessWindows(rows, 5, "p1"), schedule.resolveBusinessWindows(rows, 5, "p1"));
   assert.deepEqual(edge.resolveBusinessWindows(rows, 6, null), schedule.resolveBusinessWindows(rows, 6, null));
   const windows = [{ start: 540, end: 1140 }];
-  const occupiedCases = [[], [{ start: 540, end: 600 }], [{ start: 540, end: 1080 }], [{ start: 600, end: 660 }, { start: 660, end: 720 }]];
-  for (const occupied of occupiedCases) {
-    assert.deepEqual(edge.busyInside(windows[0], occupied), gaps.busyInside(windows[0], occupied), JSON.stringify(occupied));
-    assert.deepEqual(edge.firstFreeGap(windows, occupied), gaps.firstFreeGap(windows, occupied), JSON.stringify(occupied));
+  // [atendimentos, bloqueios]: buraco só entre dois atendimentos do dia.
+  const cases = [
+    [[], []],
+    [[{ start: 870, end: 930 }], []], // um atendimento só: sem buraco
+    [[{ start: 540, end: 600 }, { start: 780, end: 840 }], []],
+    [[{ start: 600, end: 660 }, { start: 700, end: 760 }], []], // curto demais
+    [[{ start: 870, end: 930 }], [{ start: 720, end: 780 }]], // bloqueio não ancora
+    [[{ start: 540, end: 600 }, { start: 960, end: 1020 }], [{ start: 720, end: 780 }]],
+  ];
+  for (const [appts, blocks] of cases) {
+    assert.deepEqual(edge.busyInside(windows[0], [...appts, ...blocks]), gaps.busyInside(windows[0], [...appts, ...blocks]), JSON.stringify([appts, blocks]));
+    assert.deepEqual(edge.freeGaps(windows, appts, blocks), gaps.freeGaps(windows, appts, blocks), JSON.stringify([appts, blocks]));
+    assert.deepEqual(edge.firstFreeGap(windows, appts, blocks), gaps.firstFreeGap(windows, appts, blocks), JSON.stringify([appts, blocks]));
   }
 });
 
